@@ -3,7 +3,6 @@ import { promisify } from 'node:util';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { openPromise } from 'yauzl';
 
@@ -106,9 +105,9 @@ export async function extractReferenceText({ path, format, ocr, signal, onProgre
     }
     if (pages.some(page => !page.text.trim())) warnings.push('部分幻灯片没有文字层，可导出为 PDF 后识别。');
   } else if (format === 'pdf') {
-    const root = fileURLToPath(new URL('../node_modules/pdfjs-dist/', import.meta.url));
-    const loading = getDocument({ data: new Uint8Array(await readFile(path)), cMapUrl: join(root, 'cmaps/'), cMapPacked: true,
-      standardFontDataUrl: join(root, 'standard_fonts/'), wasmUrl: join(root, 'wasm/'), isEvalSupported: false, useSystemFonts: true });
+    const root = new URL('../node_modules/pdfjs-dist/', import.meta.url);
+    const loading = getDocument({ data: new Uint8Array(await readFile(path)), cMapUrl: new URL('cmaps/', root).href, cMapPacked: true,
+      standardFontDataUrl: new URL('standard_fonts/', root).href, wasmUrl: new URL('wasm/', root).href, isEvalSupported: false, useSystemFonts: true });
     const abort = () => { void loading.destroy().catch(() => {}); };
     signal.addEventListener('abort', abort, { once: true });
     let temporary;
