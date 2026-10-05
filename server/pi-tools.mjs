@@ -7,37 +7,6 @@ import { spawn } from 'node:child_process';
 
 const readPagesScript = fileURLToPath(new URL('../skills/textbook-parse/scripts/read-pages.mjs', import.meta.url));
 
-// 本机 C++ 教材索引（Learn_material）：检索脚本与解释器路径。
-// 默认指向用户工作区，可用环境变量覆盖。
-const LOCAL_INDEX_PYTHON = process.env.TEXTBOOK_INDEX_PYTHON
-  || 'd:/vscode/c++/Learn_material/index/.venv/Scripts/python.exe';
-const LOCAL_INDEX_RETRIEVE = process.env.TEXTBOOK_INDEX_RETRIEVE
-  || 'd:/vscode/c++/Learn_material/index/retrieve.py';
-
-// 调用外部 Python 脚本并把 stdout 按 JSON 解析。stderr 只在失败时拼进错误。
-function runPythonJson(python, script, args, env = {}) {
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(python, [script, ...args], {
-      cwd: process.cwd(),
-      env: { ...process.env, ...env },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', chunk => { stdout += chunk; });
-    child.stderr.on('data', chunk => { stderr += chunk; });
-    child.on('exit', code => {
-      if (code !== 0) {
-        reject(new Error(stderr.trim() || `脚本退出代码 ${code}`));
-        return;
-      }
-      try { resolvePromise(JSON.parse(stdout)); }
-      catch (error) { reject(new Error(`脚本输出不是合法 JSON：${error.message}`)); }
-    });
-    child.on('error', reject);
-  });
-}
-
 function runScript(args, env = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [readPagesScript, ...args], {
@@ -161,54 +130,5 @@ export function createPiTools(context) {
     },
   });
 
-  const searchLocalTextbookTool = defineTool({
-    name: 'search_local_cpp_textbook',
-    label: '检索本地 C++ 教材',
-    description: '在本地 C/C++ 教材索引（Learn_material，含 C++ Primer Plus、C++ 程序设计语言等）中做混合检索'
-      + '（FTS5 全文 + 语义向量 → 融合 → rerank 精排，会调用 ChatECNU 在线 embedding/rerank、计入 credits）。'
-      + '返回最相关的教材片段及其书名与 PDF 页码。'
-      + '当用户问 C/C++ 概念、语言机制、标准库用法时优先用它精确定位，'
-      + '而不是一次读取整页 PDF。若向量/rerank 服务失败会自动降级为纯全文。'
-      + '参数：query（检索词，中英文均可）、limit（条数，默认 6）、book（可选，限定书名关键字）。',
-    parameters: Type.Object({
-      query: Type.String({ description: '检索词，中英文均可，例如 "智能指针" 或 "template specialization"' }),
-      limit: Type.Optional(Type.Integer({ description: '返回条数，默认 6', minimum: 1, maximum: 20 })),
-      book: Type.Optional(Type.String({ description: '限定书名关键字，例如 "Primer" 或 "modern"' })),
-    }),
-    execute: async (_toolCallId, params) => {
-      const args = [params.query, '--json', '--rerank-policy', 'auto'];
-      if (params.limit) args.push('--limit', String(params.limit));
-      if (params.book) args.push('--book', params.book);
-      try {
-        const result = await runPythonJson(LOCAL_INDEX_PYTHON, LOCAL_INDEX_RETRIEVE, args);
-        const hits = result.hits || [];
-        if (!hits.length) {
-          return {
-            content: [{ type: 'text', text: `本地教材未检索到与「${params.query}」相关的内容。` }],
-            details: { level: result.level_name },
-          };
-        }
-        const blocks = hits.map((hit, i) =>
-          `[${i + 1}] 《${hit.book}》第 ${hit.page} 页\n${hit.text}\n[以上是教材原文片段]`
-        );
-        const text = `关键词「${params.query}」在本地教材中命中 ${hits.length} 条（${result.level_name}）：\n\n`
-          + blocks.join('\n\n');
-        return {
-          content: [{ type: 'text', text }],
-          details: {
-            level: result.level_name,
-            hits: hits.map(hit => ({ book: hit.book, page: hit.page, source: hit.source })),
-          },
-        };
-      } catch (error) {
-        return {
-          content: [{ type: 'text', text: `检索本地教材失败：${error.message}` }],
-          details: { error: error.message },
-          isError: true,
-        };
-      }
-    },
-  });
-
-  return [readTextbookPages, readFileTool, writeFileTool, listOutputsTool, searchLocalTextbookTool];
+  return [readTextbookPages, readFileTool, writeFileTool, listOutputsTool];
 }
