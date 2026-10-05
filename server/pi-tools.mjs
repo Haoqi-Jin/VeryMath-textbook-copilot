@@ -140,13 +140,14 @@ export function createPiTools(context) {
     name: 'search_textbook_pages',
     label: '语义检索教材页',
     description: '对主教材做语义检索（ChatECNU 向量，计 credits）：用问题命中最相关的 top-K 个 PDF 页码，'
-      + '返回页码与页内关键片段。回答教材概念、公式、运算方法、课后疑点时，'
-      + '应先调用本工具定位页码，再用 read_textbook_pages 精读这些页，而不是凭空猜测页码或一次读很多页。'
-      + '参数：query（用户疑问的关键句子）、top_k（最多返回页数，默认 6）、rebuild（可选，强制重建索引）。'
+      + '并直接返回这些页的中段正文片段。回答教材概念、公式、运算方法、课后疑点时应先调用本工具。'
+      + '返回的片段已包含正文，通常足以直接作答，不要为了同一句话反复调用 read_textbook_pages；'
+      + '仅当需要精确的公式排版、图片或确认为碎片文本需要核对原页时才读页，且一次最多读 1–2 页、用 images=none。'
+      + '参数：query（用户疑问的关键句子）、top_k（最多返回页数，默认 4）。'
       + '首次使用会建全本索引（约 1–3 分钟，一次性成本），之后每次秒回。',
     parameters: Type.Object({
       query: Type.String({ description: '用户针对教材的疑问或概念，例如 "矩阵的乘法怎么运算"' }),
-      top_k: Type.Optional(Type.Integer({ description: '返回页数，默认 6', minimum: 1, maximum: 20 })),
+      top_k: Type.Optional(Type.Integer({ description: '返回页数，默认 4', minimum: 1, maximum: 10 })),
       rebuild: Type.Optional(Type.Boolean({ description: '若为 true 则重建索引（教材更新后使用）', default: false })),
     }),
     execute: async (_toolCallId, params) => {
@@ -168,16 +169,16 @@ export function createPiTools(context) {
             onProgress: (message) => { console.error(`[rag] ${message}`); },
           });
         }
-        const result = await searchIndex({ indexFile, query: params.query, apiKey, topK: params.top_k || 6 });
+        const result = await searchIndex({ indexFile, query: params.query, apiKey, topK: params.top_k || 4 });
         if (!result.hits.length) {
-          const hint = result.kind === 'vector'
-            ? '向量检索没有命中该教材内容，请换一种问法，或用目录/页码定位。'
-            : '教材中未找到包含该关键词的页面。';
-          return { content: [{ type: 'text', text: `教材检索「${params.query}」无命中。${hint}` }], details: { kind: result.kind } };
+          return {
+            content: [{ type: 'text', text: `教材检索「${params.query}」无命中。请换一种问法，或改用目录/页码定位相关章节。` }],
+            details: { kind: result.kind },
+          };
         }
         const blocks = result.hits.map((hit, i) =>
-          `[${i + 1}] 第 ${hit.page} 页${hit.label ? `（印刷页 ${hit.label}）` : ''}：${hit.text.replace(/\s+/g, ' ').slice(0, 220)}`);
-        const text = `语义检索「${params.query}」命中 ${result.hits.length} 页，请用 read_textbook_pages 读取最相关的页码作答。\n\n${blocks.join('\n')}`;
+          `——位于第 ${hit.page} 页${hit.label ? `（印刷页 ${hit.label}）` : ''}——\n${hit.text.replace(/\s+/g, ' ').trim().slice(0, 900)}`);
+        const text = `按「${params.query}」在本教材中检索到以下相关页面正文（可直接据此作答，不必再读页）：\n\n${blocks.join('\n\n')}`;
         return {
           content: [{ type: 'text', text }],
           details: { kind: result.kind, pages: result.hits.map(h => h.page) },
