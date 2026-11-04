@@ -6,7 +6,7 @@ const minimum = { sidebar: 170, copilot: 320 };
 const maximum = { sidebar: 380, copilot: 680 };
 
 function defaults(width: number): Widths {
-  return { sidebar: width >= 1600 ? 245 : width > 1190 ? 224 : 192, copilot: width >= 1600 ? 410 : width > 1190 ? 380 : width > 960 ? 338 : 330 };
+  return { sidebar: width >= 1600 ? 245 : width > 1190 ? 224 : 192, copilot: width >= 1600 ? 480 : width > 1190 ? 440 : width > 960 ? 396 : 350 };
 }
 
 export function useColumnWidths(outlineOpen: boolean, saved: Partial<Widths> | null, onSave: (widths: Partial<Widths>) => void) {
