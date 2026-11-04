@@ -341,7 +341,7 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
       agentDir: agentDir,
       model,
       modelRuntime,
-      tools: ['read', shellTool, 'edit', 'write', 'read_textbook_pages', 'read_file', 'list_outputs'],
+      tools: ['read', shellTool, 'edit', 'write', 'read_textbook_pages', 'read_file', 'list_outputs', 'search_textbook_pages'],
       customTools: piTools,
       resourceLoader: loader,
       sessionManager: SessionManager.inMemory(),

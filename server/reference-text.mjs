@@ -88,35 +88,57 @@ async function resolveReferenceApiKey() {
   return null;
 }
 
-// 把一张本地 PNG 交给视觉模型转写为 Markdown/LaTeX。失败返回 null（由调用方决定是否回落 tesseract）。
-async function transcribeImageWithVL(imagePath, apiKey, signal) {
+function delay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+  });
+}
+
+// 把一张本地 PNG 交给视觉模型转写为 Markdown/LaTeX。失败返回 { error }（由调用方决定是否回落 tesseract）。
+// 429（并发上限）与 5xx 退避重试：本流程并发度贴着账号并发上限，与用户同时提问很容易撞上。
+async function transcribeImageWithVL(imagePath, apiKey, signal, retries = 3) {
   if (!apiKey) return null;
   const base64 = (await readFile(imagePath)).toString('base64');
-  try {
-    const res = await fetch(`${VL_BASE}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model: VL_MODEL,
-        stream: false,
-        messages: [{
-          role: 'user',
-          content: [
-            { type: 'text', text: VL_PROMPT },
-            { type: 'image_url', image_url: { url: `data:image/png;base64,${base64}` } },
-          ],
-        }],
-      }),
-      signal,
-    });
-    if (!res.ok) return { error: `HTTP ${res.status} ${(await res.text()).slice(0, 160)}` };
-    const body = await res.json();
-    const text = (body?.choices?.[0]?.message?.content || '').trim();
-    return text ? { text } : { error: '视觉模型未返回内容' };
-  } catch (error) {
-    if (signal?.aborted) throw signal.reason;
-    return { error: String(error?.message || error).slice(0, 160) };
+  let last = '视觉模型未返回内容';
+  for (let attempt = 0; attempt < retries; attempt++) {
+    try {
+      const res = await fetch(`${VL_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: VL_MODEL,
+          stream: false,
+          messages: [{
+            role: 'user',
+            content: [
+              { type: 'text', text: VL_PROMPT },
+              { type: 'image_url', image_url: { url: `data:image/png;base64,${base64}` } },
+            ],
+          }],
+        }),
+        signal,
+      });
+      if (res.ok) {
+        const body = await res.json();
+        const text = (body?.choices?.[0]?.message?.content || '').trim();
+        if (text) return { text };
+        last = '视觉模型未返回内容';
+        continue;
+      }
+      last = `HTTP ${res.status}`;
+      if (res.status !== 429 && res.status < 500) {
+        return { error: `HTTP ${res.status} ${(await res.text()).slice(0, 160)}` };
+      }
+      await delay((res.status === 429 ? 4000 : 2000) * (attempt + 1), signal);
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason;
+      last = String(error?.message || error).slice(0, 160);
+      await delay(2000 * (attempt + 1), signal);
+    }
   }
+  return { error: last };
 }
 
 export async function extractReferenceText({ path, format, ocr, signal, onProgress }) {
