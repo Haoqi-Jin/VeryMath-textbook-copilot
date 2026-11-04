@@ -75,6 +75,7 @@ export interface Book {
 export interface PersonalSettings {
   activeCourseId?: string;
   columnWidths?: { sidebar?: number; copilot?: number };
+  copilotScale?: number;
 }
 
 export interface CourseReference {

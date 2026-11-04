@@ -218,6 +218,11 @@ export async function updateSettings(value) {
         settings.columnWidths[key] = width;
       }
     }
+    if (value.copilotScale !== undefined) {
+      const scale = value.copilotScale;
+      if (!Number.isFinite(scale) || scale < 0.7 || scale > 2) fail(400, '字号缩放设置超出了可用范围。');
+      settings.copilotScale = scale;
+    }
     await writeJson(path, settings);
     return settings;
   });

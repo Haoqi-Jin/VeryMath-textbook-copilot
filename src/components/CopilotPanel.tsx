@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowUp, BookOpen, Check, ChevronDown, ClipboardList, CornerDownLeft, FileSliders, FileText, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, AlertCircle, History } from 'lucide-react';
 import type { Artifact, Book, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, Scope, SkillId, SkillInfo } from '../lib/types';
 import Markdown from './Markdown';
@@ -24,7 +24,11 @@ interface Props {
   contextArtifact?: Artifact; onClearArtifact: () => void;
   skills: SkillInfo[]; messages: Message[]; busy: boolean; running: boolean; onSend: (id: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: KnowledgeGraphDetail, templateId?: string, pageRange?: PageRange) => void;
   onStop: () => void; onReset: () => void; onHistory: () => void; onArtifact: (artifact: Artifact) => void; onSettings: () => void;
+  scale: number; onScale: (next: number) => void;
 }
+
+// 对话区字号档位：0.85x 最紧凑，1.45x 最大。
+const SCALES = [0.85, 1, 1.15, 1.3, 1.45];
 
 export default function CopilotPanel(props: Props) {
   const { book, page, chapter, selectedText, contextArtifact, skills, messages, busy } = props;
@@ -87,11 +91,11 @@ export default function CopilotPanel(props: Props) {
     setToolsOpen(false);
   }
 
-  return <aside className="copilot-panel" aria-label="课程 Copilot" id="course-copilot">
+  return <aside className="copilot-panel" aria-label="课程 Copilot" id="course-copilot" style={{ '--cp-scale': props.scale } as CSSProperties}>
     <header className="copilot-header">
       <div className="copilot-title"><span className="copilot-symbol"><Sparkles size={19}/></span><span>Copilot <small>课程学习助手</small></span></div>
       <div className="context-card"><BookOpen size={15}/><div><span>正在一起阅读</span><strong>{chapter?.title || book.title}</strong></div><span className="context-page">P.{page}</span></div>
-      <div className="copilot-header-actions"><button className="icon-button" title="历史对话" aria-label="历史对话" onClick={props.onHistory} disabled={busy}><History size={17}/></button><button className="icon-button" title="新建对话" aria-label="新建对话" onClick={props.onReset} disabled={busy || !messages.length}><Plus size={19}/></button></div>
+      <div className="copilot-header-actions"><div className="font-scale" role="group" aria-label="调整文字大小"><button className="icon-button" title="缩小文字" aria-label="缩小文字" onClick={() => props.onScale(SCALES[Math.max(0, SCALES.indexOf(props.scale) - 1)] ?? 1)} disabled={props.scale <= SCALES[0]}>A−</button><button className="icon-button" title="放大文字" aria-label="放大文字" onClick={() => props.onScale(SCALES[Math.min(SCALES.length - 1, SCALES.indexOf(props.scale) + 1)] ?? 1)} disabled={props.scale >= SCALES[SCALES.length - 1]}>A+</button></div><button className="icon-button" title="历史对话" aria-label="历史对话" onClick={props.onHistory} disabled={busy}><History size={17}/></button><button className="icon-button" title="新建对话" aria-label="新建对话" onClick={props.onReset} disabled={busy || !messages.length}><Plus size={19}/></button></div>
     </header>
 
     <div className="copilot-scroll" ref={conversation}>
