@@ -15,7 +15,9 @@
     "desktop:pack": "npm run build && electron-builder --mac --arm64 --dir --publish never",
     "desktop:dist": "npm run build && electron-builder --mac --arm64 --publish never",
     "desktop:pack:win": "npm run build && electron-builder --win --x64 --dir --publish never",
-    "desktop:dist:win": "npm run build && electron-builder --win --x64 --publish never"
+    "desktop:dist:win": "npm run build && electron-builder --win --x64 --publish never",
+    "desktop:sync": "npm run build && node scripts/sync-unpacked.mjs",
+    "desktop:sync:only": "node scripts/sync-unpacked.mjs"
   },
   "dependencies": {
     "@dagrejs/dagre": "^1.1.5",
@@ -39,7 +41,7 @@
     "@types/react": "^19.1.12",
     "@types/react-dom": "^19.1.9",
     "@vitejs/plugin-react": "^4.7.0",
-    "electron": "44.3.0",
+    "electron": "^44.3.0",
     "electron-builder": "26.15.3",
     "typescript": "^5.9.2",
     "vite": "^6.3.6"
