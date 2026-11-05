@@ -35,9 +35,9 @@ function recordName(id) {
 
 function serial(key, work) {
   const previous = writes.get(key) || Promise.resolve();
-  const current = previous.catch(() => {}).then(work);
+  const current = previous.catch(() => { }).then(work);
   writes.set(key, current);
-  void current.finally(() => { if (writes.get(key) === current) writes.delete(key); }).catch(() => {});
+  void current.finally(() => { if (writes.get(key) === current) writes.delete(key); }).catch(() => { });
   return current;
 }
 
@@ -86,7 +86,7 @@ async function writeFile(path, content) {
     await safePath(path);
     await rename(temporary, path);
   } catch (error) {
-    await handle.close().catch(() => {});
+    await handle.close().catch(() => { });
     await rm(temporary, { force: true });
     throw error;
   }
@@ -117,8 +117,10 @@ async function courseRecord(id) {
 async function bookFrom(record) {
   const chapters = await readJson(resolve(record.courseDir, 'textbook/outline.json'), []);
   const { id, title, filename, totalPages, initialPage, source, courseDir } = record;
-  return { id, title, filename, totalPages, initialPage, source, chapters,
-    directory: courseDir, url: `/api/courses/${encodeURIComponent(id)}/textbook` };
+  return {
+    id, title, filename, totalPages, initialPage, source, chapters,
+    directory: courseDir, url: `/api/courses/${encodeURIComponent(id)}/textbook`
+  };
 }
 
 function courseTitle(filename) {
@@ -130,16 +132,16 @@ function courseTitle(filename) {
 async function reserveCourse(title) {
   for (let suffix = 1; ; suffix++) {
     const folder = suffix === 1 ? title : `${title} (${suffix})`;
-      const path = await safePath('courses', folder);
-      try {
-        await mkdir(path, { mode: 0o700 });
-        for (const child of ['textbook', 'textbook/pages', 'textbook/images', 'conversations', 'outputs',
-          'outputs/notes', 'outputs/slides', 'outputs/quizzes', 'outputs/mindmaps', 'outputs/knowledge-graphs',
-          'outputs/videos', 'outputs/files', `outputs/${BUILD_DIR}`, `outputs/${BUILD_ARTIFACTS}`]) {
-          await makeDirectory(path, child);
-        }
-        return path;
-      } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    const path = await safePath('courses', folder);
+    try {
+      await mkdir(path, { mode: 0o700 });
+      for (const child of ['textbook', 'textbook/pages', 'textbook/images', 'conversations', 'outputs',
+        'outputs/notes', 'outputs/slides', 'outputs/quizzes', 'outputs/mindmaps', 'outputs/knowledge-graphs',
+        'outputs/videos', 'outputs/files', `outputs/${BUILD_DIR}`, `outputs/${BUILD_ARTIFACTS}`]) {
+        await makeDirectory(path, child);
+      }
+      return path;
+    } catch (error) { if (error.code !== 'EEXIST') throw error; }
   }
 }
 
@@ -276,7 +278,7 @@ export async function importCourse(stream, filename, legacyId) {
       }, []);
     } catch (error) {
       stream.resume();
-      await handle?.close().catch(() => {});
+      await handle?.close().catch(() => { });
       await rm(courseDir, { recursive: true, force: true });
       throw error;
     }
@@ -308,8 +310,8 @@ async function referenceRecord(record, referenceId) {
   const metadata = await readJson(resolve(path, 'metadata.json'));
   if (!metadata) fail(404, '没有找到这份辅助资料。');
   if (metadata.id !== referenceId || typeof metadata.filename !== 'string'
-      || basename(metadata.filename) !== metadata.filename || metadata.filename.includes('\\')
-      || !referenceExtensions.has(extname(metadata.filename).toLowerCase())) fail(400, '辅助资料记录格式不正确。');
+    || basename(metadata.filename) !== metadata.filename || metadata.filename.includes('\\')
+    || !referenceExtensions.has(extname(metadata.filename).toLowerCase())) fail(400, '辅助资料记录格式不正确。');
   return { path, metadata };
 }
 
@@ -354,13 +356,15 @@ export async function importReference(id, stream, filename) {
       if (!size) fail(400, '辅助资料文件为空。');
       if (extname(name).toLowerCase() === '.pdf' && prefix.toString('ascii') !== '%PDF-') fail(400, '请上传有效的 PDF 文件。');
       await handle.close(); handle = undefined;
-      const metadata = { id: referenceId, title: name, filename: name, description: '', size,
-        format: extname(name).slice(1).toLowerCase(), createdAt: new Date().toISOString() };
+      const metadata = {
+        id: referenceId, title: name, filename: name, description: '', size,
+        format: extname(name).slice(1).toLowerCase(), createdAt: new Date().toISOString()
+      };
       await writeJson(resolve(path, 'metadata.json'), metadata);
       return referenceInfo(id, metadata);
     } catch (error) {
       stream.resume();
-      await handle?.close().catch(() => {});
+      await handle?.close().catch(() => { });
       await rm(path, { recursive: true, force: true });
       throw error;
     }
@@ -369,8 +373,8 @@ export async function importReference(id, stream, filename) {
 
 export async function updateReference(id, referenceId, value) {
   if (!object(value) || Object.keys(value).some(key => !['title', 'description'].includes(key))
-      || typeof value.title !== 'string' || !value.title.trim() || value.title.length > 200
-      || typeof value.description !== 'string' || value.description.length > 2000) fail(400, '请填写资料名称（最多 200 字符）和说明（最多 2000 字符）。');
+    || typeof value.title !== 'string' || !value.title.trim() || value.title.length > 200
+    || typeof value.description !== 'string' || value.description.length > 2000) fail(400, '请填写资料名称（最多 200 字符）和说明（最多 2000 字符）。');
   const record = await courseRecord(id);
   return serial(id, async () => {
     const { path, metadata } = await referenceRecord(record, referenceId);
@@ -427,26 +431,34 @@ export async function startReferenceExtraction(id, referenceId, ocr = false) {
         signal.throwIfAborted();
         job.status = 'processing';
         const file = await safePath(path, metadata.filename);
-        const index = await extractReferenceText({ path: file, format: metadata.format, ocr, signal,
-          onProgress: (processed, total) => { job.processedPages = processed; job.totalPages = total; } });
+        const index = await extractReferenceText({
+          path: file, format: metadata.format, ocr, signal,
+          onProgress: (processed, total) => { job.processedPages = processed; job.totalPages = total; }
+        });
         await serial(id, async () => {
           signal.throwIfAborted();
           const current = await referenceRecord(record, referenceId);
           await writeJson(resolve(current.path, 'text.json'), index);
-          await writeJson(resolve(current.path, 'metadata.json'), { ...current.metadata,
-            textIndex: { status: 'ready', totalPages: index.pages.length, needsOcr: index.needsOcr,
-              message: index.warnings.slice(0, 5).join(' '), extractedAt: index.extractedAt } });
+          await writeJson(resolve(current.path, 'metadata.json'), {
+            ...current.metadata,
+            textIndex: {
+              status: 'ready', totalPages: index.pages.length, needsOcr: index.needsOcr,
+              message: index.warnings.slice(0, 5).join(' '), extractedAt: index.extractedAt
+            }
+          });
         });
       } catch (error) {
         if (!signal.aborted) await serial(id, async () => {
           if (signal.aborted) return;
           const current = await referenceRecord(record, referenceId);
-          await writeJson(resolve(current.path, 'metadata.json'), { ...current.metadata,
-            textIndex: { ...current.metadata.textIndex, status: 'error', message: error.message } });
+          await writeJson(resolve(current.path, 'metadata.json'), {
+            ...current.metadata,
+            textIndex: { ...current.metadata.textIndex, status: 'error', message: error.message }
+          });
         }).catch(error => console.error('辅助资料提取结果保存失败：', error.message));
       } finally { if (referenceExtractions.get(key) === job) referenceExtractions.delete(key); }
     };
-    referenceExtractionQueue = referenceExtractionQueue.catch(() => {}).then(run);
+    referenceExtractionQueue = referenceExtractionQueue.catch(() => { }).then(run);
     return referenceInfo(id, metadata);
   });
 }
@@ -467,9 +479,11 @@ export async function searchReferences(id, query) {
     indexedDocuments++;
     for (const hit of searchReferenceText(index, query)) {
       total++;
-      if (hits.length < 100) hits.push({ ...hit, referenceId: reference.id, title: reference.title,
+      if (hits.length < 100) hits.push({
+        ...hit, referenceId: reference.id, title: reference.title,
         location: hit.slide ? `第 ${hit.slide} 张幻灯片` : hit.paragraph ? `第 ${hit.paragraph} 段` : reference.format === 'pdf' ? `PDF 第 ${hit.page} 页` : '图片',
-        url: reference.url + (reference.format === 'pdf' && hit.page ? `#page=${hit.page}` : '') });
+        url: reference.url + (reference.format === 'pdf' && hit.page ? `#page=${hit.page}` : '')
+      });
     }
   }
   return { query: query.trim(), hits, total, indexing, indexedDocuments, totalDocuments: references.length };
@@ -477,7 +491,7 @@ export async function searchReferences(id, query) {
 
 function outputRelative(filename) {
   if (typeof filename !== 'string' || !filename || filename.includes('\\') || filename.includes('\0')
-      || filename.split('/').some((part) => !part || part === '.' || part === '..') || isAbsolute(filename)) {
+    || filename.split('/').some((part) => !part || part === '.' || part === '..') || isAbsolute(filename)) {
     fail(400, '生成文件路径不正确。');
   }
   return filename;
@@ -497,7 +511,7 @@ function classifyOutputPath(relativePath) {
   if (ext === '.pdf' || ext === '.zip') return `slides/${relativePath}`;
   if (ext === '.mp4' || ext === '.webm' || ext === '.mp3' || ext === '.wav') return `videos/${relativePath}`;
   if (ext === '.md' || ext === '.svg' || ext === '.png' || ext === '.jpg' || ext === '.jpeg'
-      || ext === '.webp' || ext === '.tex' || ext === '.json' || ext === '.txt' || ext === '') return `notes/${relativePath}`;
+    || ext === '.webp' || ext === '.tex' || ext === '.json' || ext === '.txt' || ext === '') return `notes/${relativePath}`;
   return `files/${relativePath}`;
 }
 
@@ -528,9 +542,9 @@ export async function resolveCourseFile(id, filename) {
 
 function normalizeArtifactSource(source) {
   if (!object(source) || !['page', 'section', 'chapter', 'selection', 'range', 'book'].includes(source.scope)
-      || !positive(source.page)
-      || !['chapterId', 'sectionId'].every(key => source[key] === undefined
-        || (typeof source[key] === 'string' && source[key].trim()))) return undefined;
+    || !positive(source.page)
+    || !['chapterId', 'sectionId'].every(key => source[key] === undefined
+      || (typeof source[key] === 'string' && source[key].trim()))) return undefined;
   if (source.scope === 'range' && (pageRangeError(source.pageRange) || source.page !== source.pageRange.start)) return undefined;
   return {
     scope: source.scope, page: source.page,
@@ -542,18 +556,18 @@ function normalizeArtifactSource(source) {
 
 function normalizeArtifact(record, artifact, options = {}) {
   if (!object(artifact) || typeof artifact.title !== 'string'
-      || !['markdown', 'quiz', 'mindmap', 'knowledge-graph', 'slides', 'video', 'file'].includes(artifact.kind)) {
+    || !['markdown', 'quiz', 'mindmap', 'knowledge-graph', 'slides', 'video', 'file'].includes(artifact.kind)) {
     fail(400, '生成结果格式不正确。');
   }
   recordName(artifact.id);
   if (artifact.kind === 'markdown' && typeof artifact.content !== 'string') fail(400, '文字资料缺少正文。');
   if (artifact.kind === 'quiz') {
     if (!Array.isArray(artifact.questions) || !artifact.questions.length || !artifact.questions.every(question => object(question)
-        && typeof question.id === 'string' && question.id.trim()
-        && typeof question.prompt === 'string' && question.prompt.trim()
-        && ['knowledgePoint', 'difficulty', 'answer', 'explanation'].every(key => question[key] === undefined || typeof question[key] === 'string')
-        && (question.page === undefined || positive(question.page) && (!record.totalPages || question.page <= record.totalPages))
-        && (question.hints === undefined || Array.isArray(question.hints) && question.hints.every(hint => typeof hint === 'string' && hint.trim())))) {
+      && typeof question.id === 'string' && question.id.trim()
+      && typeof question.prompt === 'string' && question.prompt.trim()
+      && ['knowledgePoint', 'difficulty', 'answer', 'explanation'].every(key => question[key] === undefined || typeof question[key] === 'string')
+      && (question.page === undefined || positive(question.page) && (!record.totalPages || question.page <= record.totalPages))
+      && (question.hints === undefined || Array.isArray(question.hints) && question.hints.every(hint => typeof hint === 'string' && hint.trim())))) {
       fail(400, '练习卡片需要有效的题目、提示和参考答案字段。');
     }
     if (new Set(artifact.questions.map(question => question.id)).size !== artifact.questions.length) fail(400, '练习题的 id 不能重复。');
@@ -561,11 +575,11 @@ function normalizeArtifact(record, artifact, options = {}) {
   if (artifact.kind === 'slides') {
     if (artifact.templateId !== undefined && !slideTemplates.some(template => template.id === artifact.templateId)) fail(400, '课件模板名称不正确。');
     if (artifact.slides !== undefined && (!Array.isArray(artifact.slides) || !artifact.slides.every((slide) => object(slide)
-        && typeof slide.title === 'string' && typeof slide.content === 'string'))) fail(400, '课件页面需要包含标题和正文。');
+      && typeof slide.title === 'string' && typeof slide.content === 'string'))) fail(400, '课件页面需要包含标题和正文。');
     if (artifact.chapters !== undefined && (!Array.isArray(artifact.chapters) || !artifact.chapters.length
-        || !artifact.chapters.every((chapter) => object(chapter) && typeof chapter.title === 'string' && chapter.title.trim()
-          && typeof chapter.url === 'string' && /\.pdf$/i.test(chapter.url)
-          && (chapter.filename === undefined || typeof chapter.filename === 'string')))) fail(400, '章节课件需要包含标题和 PDF 文件地址。');
+      || !artifact.chapters.every((chapter) => object(chapter) && typeof chapter.title === 'string' && chapter.title.trim()
+        && typeof chapter.url === 'string' && /\.pdf$/i.test(chapter.url)
+        && (chapter.filename === undefined || typeof chapter.filename === 'string')))) fail(400, '章节课件需要包含标题和 PDF 文件地址。');
     if (!Array.isArray(artifact.slides) && !artifact.chapters?.length) fail(400, '课件需要包含页面内容或章节 PDF。');
     if (artifact.sourceUrl !== undefined && (typeof artifact.sourceUrl !== 'string' || !/\.zip$/i.test(artifact.sourceUrl))) {
       fail(400, '课件源文件需要使用 ZIP 文件地址。');
@@ -573,10 +587,10 @@ function normalizeArtifact(record, artifact, options = {}) {
   }
   if (['mindmap', 'knowledge-graph'].includes(artifact.kind)) {
     if (!Array.isArray(artifact.nodes) || !artifact.nodes.every((node) => object(node) && typeof node.id === 'string'
-        && node.id.trim() && typeof node.label === 'string' && (node.page === undefined || positive(node.page))
-        && (node.originalLabel === undefined || typeof node.originalLabel === 'string')
-        && (node.userText === undefined || typeof node.userText === 'string'))
-        || !Array.isArray(artifact.edges) || !artifact.edges.every((edge) => object(edge)
+      && node.id.trim() && typeof node.label === 'string' && (node.page === undefined || positive(node.page))
+      && (node.originalLabel === undefined || typeof node.originalLabel === 'string')
+      && (node.userText === undefined || typeof node.userText === 'string'))
+      || !Array.isArray(artifact.edges) || !artifact.edges.every((edge) => object(edge)
         && typeof edge.source === 'string' && typeof edge.target === 'string'
         && (edge.label === undefined || typeof edge.label === 'string'))) fail(400, '知识结构需要有效的知识点和连线列表。');
     if (new Set(artifact.nodes.map((node) => node.id)).size !== artifact.nodes.length) fail(400, '知识点名称重复，请为每个知识点使用不同的 id。');
@@ -591,7 +605,7 @@ function normalizeArtifact(record, artifact, options = {}) {
   }
   if (artifact.filename !== undefined && typeof artifact.filename !== 'string') fail(400, '生成文件名格式不正确。');
   if ((['video', 'file'].includes(artifact.kind) || artifact.url !== undefined)
-      && (typeof artifact.url !== 'string' || !artifact.url.trim())) fail(400, '生成文件缺少本地文件地址。');
+    && (typeof artifact.url !== 'string' || !artifact.url.trim())) fail(400, '生成文件缺少本地文件地址。');
   const result = { ...artifact };
   if (result.kind === 'mindmap') result.nodes = result.nodes.map(normalizeMindmapNode);
   // 范围只是可选排序信息，旧结果里不合规范的范围不能使整份资料消失。
@@ -681,7 +695,7 @@ function sourceForRequest(request, outline) {
   let chapterIndex = -1;
   chapters.forEach((item, index) => {
     if (item.level === 0 && item.page <= source.page
-        && (chapterIndex < 0 || item.page >= chapters[chapterIndex].page)) chapterIndex = index;
+      && (chapterIndex < 0 || item.page >= chapters[chapterIndex].page)) chapterIndex = index;
   });
   const requestedIndex = chapters.findIndex(item => item.id === request.chapter?.id && item.page <= source.page);
   // 请求里的目录 ID 表示用户选定的范围；级别和父子关系仍取自本课程的真实目录。
@@ -699,7 +713,7 @@ function sourceForRequest(request, outline) {
       const item = chapters[index];
       if (item.level === 0) break;
       if (item.level === 1 && item.page >= chapters[chapterIndex].page && item.page <= source.page
-          && (sectionIndex < 0 || item.page >= chapters[sectionIndex].page)) sectionIndex = index;
+        && (sectionIndex < 0 || item.page >= chapters[sectionIndex].page)) sectionIndex = index;
     }
   }
   if (source.scope === 'section' && chapters[requestedIndex]?.level === 1) sectionIndex = requestedIndex;
@@ -731,12 +745,14 @@ export async function createGeneratedArtifactSaver(id, request) {
         if (artifact.kind !== 'knowledge-graph') continue;
         for (const node of artifact.nodes) {
           if (typeof node.conceptKey !== 'string' || !node.conceptKey.trim()
-              || typeof node.type !== 'string' || !node.type.trim()) continue;
+            || typeof node.type !== 'string' || !node.type.trim()) continue;
           const key = JSON.stringify([node.conceptKey, node.type, node.label]);
           const known = concepts.get(key);
           const aliases = new Set([...(known?.aliases || []), ...(Array.isArray(node.aliases) ? node.aliases.filter(alias => typeof alias === 'string' && alias.trim()) : [])]);
-          concepts.set(key, { conceptKey: node.conceptKey, type: node.type, label: node.label,
-            aliases: [...aliases], ...(node.description ? { description: node.description } : {}) });
+          concepts.set(key, {
+            conceptKey: node.conceptKey, type: node.type, label: node.label,
+            aliases: [...aliases], ...(node.description ? { description: node.description } : {})
+          });
         }
       }
       if (concepts.size) {
@@ -757,11 +773,13 @@ export async function createGeneratedArtifactSaver(id, request) {
       if (artifact?.kind === 'knowledge-graph') record.totalPages = (await courseRecord(id)).totalPages;
       // 新生成的文字属于原文；用户补充只能来自已保存节点或专用 PATCH 接口。
       const incoming = artifact?.kind === 'mindmap' && Array.isArray(artifact.nodes)
-        ? { ...artifact, nodes: artifact.nodes.map(node => {
-          if (!object(node)) return node;
-          const { userText, originalLabel, ...generated } = node;
-          return generated;
-        }) } : artifact;
+        ? {
+          ...artifact, nodes: artifact.nodes.map(node => {
+            if (!object(node)) return node;
+            const { userText, originalLabel, ...generated } = node;
+            return generated;
+          })
+        } : artifact;
       const result = normalizeArtifact(record, incoming);
       delete result.source;
       if (source?.scope === 'range' && !['mindmap', 'knowledge-graph'].includes(result.kind)) result.source = { ...source };
@@ -819,7 +837,7 @@ export async function createGeneratedArtifactSaver(id, request) {
 
 export async function updateMindmapNode(id, artifactId, nodeId, value) {
   if (!object(value) || typeof value.userText !== 'string'
-      || Object.keys(value).some(key => key !== 'userText')) fail(400, '只能编辑用户补充文字，不能修改生成原文。');
+    || Object.keys(value).some(key => key !== 'userText')) fail(400, '只能编辑用户补充文字，不能修改生成原文。');
   const userText = value.userText;
   if (userText.length > 2000) fail(400, '补充文字不能超过 2000 个字符。');
   if (typeof nodeId !== 'string' || !nodeId.trim()) fail(400, '节点名称无效。');
@@ -876,7 +894,7 @@ function readingValues(value, initialPage) {
   const bookmarks = value.bookmarks ?? [];
   const notes = value.notes ?? [];
   if (!Array.isArray(bookmarks) || !bookmarks.every(positive)
-      || !Array.isArray(notes) || !notes.every((note) => object(note) && typeof note.id === 'string' && positive(note.page) && typeof note.content === 'string')) {
+    || !Array.isArray(notes) || !notes.every((note) => object(note) && typeof note.id === 'string' && positive(note.page) && typeof note.content === 'string')) {
     fail(400, '书签或笔记格式不正确。');
   }
   const conversationId = value.conversationId || randomUUID();
@@ -886,8 +904,8 @@ function readingValues(value, initialPage) {
 
 function validMessages(messages) {
   if (!Array.isArray(messages) || !messages.every((message) => object(message)
-      && typeof message.id === 'string' && ['user', 'assistant'].includes(message.role) && typeof message.content === 'string'
-      && (message.artifacts === undefined || Array.isArray(message.artifacts)))) {
+    && typeof message.id === 'string' && ['user', 'assistant'].includes(message.role) && typeof message.content === 'string'
+    && (message.artifacts === undefined || Array.isArray(message.artifacts)))) {
     fail(400, '对话记录格式不正确。');
   }
   return messages;
@@ -960,8 +978,10 @@ export async function listConversations(id) {
     if (!file.isFile() || !file.name.endsWith('.json')) continue;
     const saved = await readJson(resolve(path, file.name));
     if (!saved?.id) continue;
-    results.push({ id: saved.id, title: saved.messages?.find((message) => message.role === 'user')?.content.slice(0, 60) || '新对话',
-      updatedAt: saved.updatedAt || '', messageCount: saved.messages?.length || 0 });
+    results.push({
+      id: saved.id, title: saved.messages?.find((message) => message.role === 'user')?.content.slice(0, 60) || '新对话',
+      updatedAt: saved.updatedAt || '', messageCount: saved.messages?.length || 0
+    });
   }
   return results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
@@ -978,8 +998,8 @@ export async function updateTextbook(id, value) {
   if (!object(value)) fail(400, '教材信息格式不正确。');
   if (value.totalPages !== undefined && !positive(value.totalPages)) fail(400, '教材页数不正确。');
   if (value.chapters !== undefined && (!Array.isArray(value.chapters) || !value.chapters.every((chapter) => object(chapter)
-      && typeof chapter.id === 'string' && typeof chapter.title === 'string' && positive(chapter.page)
-      && Number.isInteger(chapter.level) && chapter.level >= 0))) fail(400, '教材目录格式不正确。');
+    && typeof chapter.id === 'string' && typeof chapter.title === 'string' && positive(chapter.page)
+    && Number.isInteger(chapter.level) && chapter.level >= 0))) fail(400, '教材目录格式不正确。');
   return serial(id, async () => {
     const latest = await readJson(resolve(record.courseDir, 'textbook/course.json'));
     if (value.totalPages !== undefined) latest.totalPages = value.totalPages;

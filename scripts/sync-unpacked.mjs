@@ -7,17 +7,30 @@
 
 import { cp, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 
 const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
-// dist 用镜像模式（清掉带 hash 的旧 bundle）；server/shared 用覆盖模式（保留其它运行时文件）。
+// dist 用镜像模式（清掉带 hash 的旧 bundle）；其余用覆盖模式（保留其它运行时文件）。
 const targets = [
   { source: 'dist', mirror: true },
   { source: 'server', mirror: false },
   { source: 'shared', mirror: false },
+  { source: 'desktop', mirror: false },
 ];
+
+// 运行中覆盖文件会让 Electron 加载到半新半旧的资源，因此直接拒绝同步。
+function runningAppProcesses() {
+  if (process.platform !== 'win32') return [];
+  try {
+    const output = execFileSync('tasklist', ['/FI', 'IMAGENAME eq VeryMath.exe', '/NH'], { encoding: 'utf8' });
+    return output.includes('VeryMath.exe') ? ['VeryMath.exe'] : [];
+  } catch {
+    return [];
+  }
+}
 
 function fail(message) {
   console.error(`✗ ${message}`);
@@ -49,6 +62,11 @@ async function countFiles(directory) {
 
 const appDir = join(findAppRoot(), 'resources', 'app');
 console.log(`目标：${appDir}`);
+
+const running = runningAppProcesses();
+if (running.length) {
+  fail(`${running.join(', ')} 正在运行。请先完全退出应用（关闭窗口后确认任务管理器里已无 VeryMath.exe），再重新执行同步。`);
+}
 
 for (const { source, mirror } of targets) {
   const sourceDir = join(projectRoot, source);

@@ -123,9 +123,11 @@ export async function getPiAgentStatus(refresh = false) {
     provider: providerId,
     providers,
     models,
-    config: { provider: providerId, model: selectedModel,
+    config: {
+      provider: providerId, model: selectedModel,
       baseUrl: selectedBaseUrl || modelConfig.providers?.[providerId]?.baseUrl || providerConfigs[providerId]?.baseUrl || '',
-      providerConfigs, skillPaths: saved.skillPaths || {} },
+      providerConfigs, skillPaths: saved.skillPaths || {}
+    },
     skills,
     busy: activeRun,
     latex: await getLatexEnvironment(refresh),
@@ -236,8 +238,10 @@ export async function listModels(providerId) {
 export function getSkillAvailability(status) {
   return [
     { id: 'chat', title: '自由提问', description: '由 Agent 围绕教材回答问题，并接着讨论上一轮内容。', available: status.connected },
-    ...status.skills.map(({ id, title, description, configured }) => ({ id, title, description, available: status.connected && configured,
-      ...(id === 'slides' ? { templates: slideTemplates } : {}) })),
+    ...status.skills.map(({ id, title, description, configured }) => ({
+      id, title, description, available: status.connected && configured,
+      ...(id === 'slides' ? { templates: slideTemplates } : {})
+    })),
   ];
 }
 
@@ -375,7 +379,7 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
 
     if (context.signal) {
       context.signal.addEventListener('abort', () => {
-        void session.abort().catch(() => {});
+        void session.abort().catch(() => { });
         promptDone = true;
         if (resolveEvent) { resolveEvent(); resolveEvent = null; }
       });

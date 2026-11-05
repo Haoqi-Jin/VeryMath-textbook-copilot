@@ -34,10 +34,12 @@ function protectContents(contents) {
   });
   contents.setWindowOpenHandler(({ url }) => {
     if (!localUrl(url)) { openExternal(url); return { action: 'deny' }; }
-    return { action: 'allow', overrideBrowserWindowOptions: {
-      width: 1000, height: 780, show: true, title: 'VeryMath · 阅读资料', backgroundColor: '#faf8f7',
-      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
-    } };
+    return {
+      action: 'allow', overrideBrowserWindowOptions: {
+        width: 1000, height: 780, show: true, title: 'VeryMath · 阅读资料', backgroundColor: '#faf8f7',
+        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+      }
+    };
   });
   contents.on('did-create-window', reader => { reader.show(); reader.focus(); });
   contents.on('will-prevent-unload', () => {
@@ -50,7 +52,8 @@ async function startService() {
   const isWin = process.platform === 'win32';
   const sep = isWin ? ';' : ':';
   const extraPaths = isWin ? [] : ['/opt/homebrew/bin', '/usr/local/bin', '/Library/TeX/texbin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
-  const environment = { ...process.env,
+  const environment = {
+    ...process.env,
     ELECTRON_RUN_AS_NODE: '1', COURSE_COPILOT_HOME: dataDirectory, HOST: '127.0.0.1', PORT: '0',
     PATH: [...new Set([process.env.PATH, ...extraPaths, join(homedir(), '.local/bin')].filter(Boolean))].join(sep),
   };
@@ -100,8 +103,11 @@ async function chooseDirectory() {
 }
 
 async function createWindow() {
-  window = new BrowserWindow({ width: 1440, height: 940, minWidth: 960, minHeight: 640,
+  window = new BrowserWindow({
+    width: 1440, height: 940, minWidth: 960, minHeight: 640,
     title: 'VeryMath 智慧教材', backgroundColor: '#faf8f7', show: false,
+    // 菜单栏默认收起（按 Alt 唤出），把整行高度让给内容区。
+    autoHideMenuBar: true,
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
   });
   window.once('ready-to-show', () => window.show());
@@ -153,12 +159,14 @@ if (!app.requestSingleInstanceLock()) {
     if (isMac) {
       template.push({ label: 'VeryMath', submenu: [{ role: 'about', label: '关于 VeryMath' }, { type: 'separator' }, { role: 'services', label: '服务' }, { type: 'separator' }, { role: 'hide', label: '隐藏 VeryMath' }, { role: 'hideOthers', label: '隐藏其他' }, { role: 'unhide', label: '显示全部' }, { type: 'separator' }, { role: 'quit', label: '退出 VeryMath' }] });
     }
-    template.push({ label: '文件', submenu: [
-      { label: '打开课程数据目录', click: () => void shell.openPath(dataDirectory) },
-      { label: '选择课程数据目录…', click: () => void chooseDirectory().catch(error => dialog.showErrorBox('切换目录失败', error.message)) },
-      { type: 'separator' },
-      isMac ? { role: 'close', label: '关闭窗口' } : { role: 'quit', label: '退出' },
-    ] });
+    template.push({
+      label: '文件', submenu: [
+        { label: '打开课程数据目录', click: () => void shell.openPath(dataDirectory) },
+        { label: '选择课程数据目录…', click: () => void chooseDirectory().catch(error => dialog.showErrorBox('切换目录失败', error.message)) },
+        { type: 'separator' },
+        isMac ? { role: 'close', label: '关闭窗口' } : { role: 'quit', label: '退出' },
+      ]
+    });
     template.push({ label: '编辑', submenu: [{ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' }, { role: 'cut', label: '剪切' }, { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }] });
     template.push({ label: '视图', submenu: [{ role: 'reload', label: '重新载入' }, { role: 'resetZoom', label: '实际大小' }, { role: 'zoomIn', label: '放大' }, { role: 'zoomOut', label: '缩小' }, { role: 'togglefullscreen', label: '全屏' }] });
     template.push({ label: '窗口', submenu: [{ role: 'minimize', label: '最小化' }, ...(isMac ? [{ role: 'zoom', label: '缩放' }] : []), { label: '显示教材窗口', click: showWindow }, ...(isMac ? [{ role: 'front', label: '全部置于顶层' }] : [])] });

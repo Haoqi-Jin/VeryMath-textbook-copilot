@@ -92,8 +92,10 @@ export interface CourseReference {
 
 export interface ReferenceSearchResult {
   query: string; total: number; indexing: boolean; indexedDocuments: number; totalDocuments: number;
-  hits: { referenceId: string; title: string; url: string; location: string; page?: number; slide?: number; paragraph?: number;
-    source: 'text' | 'ocr'; snippet: string; matchStart: number; matchLength: number }[];
+  hits: {
+    referenceId: string; title: string; url: string; location: string; page?: number; slide?: number; paragraph?: number;
+    source: 'text' | 'ocr'; snippet: string; matchStart: number; matchLength: number
+  }[];
 }
 
 export interface StorageInfo { directory: string; settings: PersonalSettings }
@@ -149,8 +151,10 @@ export type Artifact = (
   | { id: string; title: string; kind: 'quiz'; questions: QuizQuestion[] }
   | { id: string; title: string; kind: 'markdown'; content: string }
   | { id: string; title: string; kind: 'mindmap' | 'knowledge-graph'; nodes: KnowledgeGraphNode[]; edges: KnowledgeGraphEdge[]; schemaVersion?: 2; detailLevel?: KnowledgeGraphDetail; coverage?: KnowledgeGraphCoverage }
-  | { id: string; title: string; kind: 'slides'; slides?: { title: string; content: string }[]; url?: string;
-      chapters?: { title: string; url: string; filename?: string }[]; sourceUrl?: string; templateId?: string }
+  | {
+    id: string; title: string; kind: 'slides'; slides?: { title: string; content: string }[]; url?: string;
+    chapters?: { title: string; url: string; filename?: string }[]; sourceUrl?: string; templateId?: string
+  }
   | { id: string; title: string; kind: 'video' | 'file'; url: string; filename?: string }
 ) & { source?: ArtifactSource };
 

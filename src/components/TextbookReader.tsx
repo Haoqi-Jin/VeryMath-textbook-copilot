@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertCircle, Bookmark, ChevronLeft, ChevronRight, ExternalLink, LoaderCircle, Maximize, Minus, Plus, RotateCw } from 'lucide-react';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
 import { EventBus, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import 'pdfjs-dist/web/pdf_viewer.css';
 import type { Book, Chapter } from '../lib/types';
+import { useHeaderSlot, useWideHeader } from '../lib/useHeaderSlot';
 import './textbook-reader.css';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -70,6 +72,9 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
   const [displayScale, setDisplayScale] = useState(1);
   const [pageInput, setPageInput] = useState(String(page));
   const [busy, setBusy] = useState(true);
+  // 宽屏时工具栏并进顶栏，窄屏回退到阅读区上方。
+  const headerSlot = useHeaderSlot('header-reader-slot');
+  const compactHeader = useWideHeader() && Boolean(headerSlot);
   const [loadPercent, setLoadPercent] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [textNote, setTextNote] = useState('');
@@ -275,9 +280,8 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
     }
   }
 
-  return (
-    <section className="textbook-reader" aria-label="教材阅读器">
-      <div className="reader-toolbar" aria-label="教材阅读工具">
+  const toolbar = (
+    <div className="reader-toolbar" aria-label="教材阅读工具">
         <div className="reader-page-controls">
           <button type="button" className="reader-icon-button" aria-label="上一页" title="上一页" onClick={() => onPageChange(currentPage - 1)} disabled={currentPage <= 1 || !viewerReady}>
             <ChevronLeft size={17} />
@@ -303,6 +307,11 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
           <a className="reader-icon-button reader-open-link" href={`${book.url}#page=${currentPage}`} target="_blank" rel="noreferrer" title="在新窗口打开原 PDF" aria-label="在新窗口打开原 PDF"><ExternalLink size={15} /></a>
         </div>
       </div>
+  );
+
+  return (
+    <section className="textbook-reader" aria-label="教材阅读器">
+      {compactHeader ? createPortal(toolbar, headerSlot!) : toolbar}
       <div className="reader-view-area">
         <div className="reader-viewport" ref={viewportRef} tabIndex={0} aria-label="连续滚动教材" onPointerUp={captureSelection} onKeyUp={captureSelection}>
           <div className="reader-pages pdfViewer" ref={pagesRef} />

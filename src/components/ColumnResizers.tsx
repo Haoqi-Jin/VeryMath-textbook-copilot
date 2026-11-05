@@ -70,7 +70,7 @@ export function useColumnWidths(outlineOpen: boolean, saved: Partial<Widths> | n
   return {
     workspaceRef, dragging,
     style: { '--sidebar-width': `${sidebar}px`, '--copilot-width': `${copilot}px` } as CSSProperties,
-    resizers: <ColumnResizers workspaceRef={workspaceRef} widths={widths} limits={limits} hasSidebar={hasSidebar} desktop={width > 700} onResize={resize} onReset={reset} onDragging={setDragging}/>,
+    resizers: <ColumnResizers workspaceRef={workspaceRef} widths={widths} limits={limits} hasSidebar={hasSidebar} desktop={width > 700} onResize={resize} onReset={reset} onDragging={setDragging} />,
   };
 }
 
@@ -134,5 +134,5 @@ function ColumnResizers({ workspaceRef, widths, limits, hasSidebar, desktop, onR
     onPointerDown={event => begin(event, column)} onPointerMove={move}
     onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
     onDoubleClick={() => onReset(column)} onKeyDown={event => keyboard(event, column)}
-  ><span/></div>)}</>;
+  ><span /></div>)}</>;
 }
