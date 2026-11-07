@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, session, Tray, nativeImage } = require('electron');
 const { spawn } = require('node:child_process');
 const { createWriteStream } = require('node:fs');
 const { mkdir, readFile, writeFile } = require('node:fs/promises');
@@ -7,6 +7,8 @@ const { homedir } = require('node:os');
 
 app.setName('VeryMath');
 let window;
+let tray;
+let trayHintShown = false;
 let service;
 let serviceUrl;
 let dataDirectory;
@@ -14,6 +16,29 @@ let quitting = false;
 let stopped = false;
 let log;
 let configPath;
+
+function createTray() {
+  try {
+    const icon = nativeImage.createFromPath(join(app.getAppPath(), 'desktop', 'icon.png'));
+    tray = new Tray(icon.resize({ width: 16, height: 16 }));
+    tray.setToolTip('VeryMath 智慧教材');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: '显示教材窗口', click: showWindow },
+      { type: 'separator' },
+      { label: '退出 VeryMath', click: () => { quitting = true; app.quit(); } },
+    ]));
+    tray.on('click', showWindow);
+    tray.on('double-click', showWindow);
+  } catch (error) {
+    console.error('托盘图标创建失败：', error.message);
+    tray = undefined;
+  }
+}
+
+function destroyTray() {
+  try { tray?.destroy(); } catch { /* 退出阶段忽略托盘释放错误 */ }
+  tray = undefined;
+}
 
 function localUrl(value) {
   try { return new URL(value).origin === serviceUrl; } catch { return false; }
@@ -69,7 +94,9 @@ async function startService() {
     }
   });
   return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => finish(new Error('课程服务启动超时，请查看运行日志。')), 30000);
+    // 首次启动时系统可能对未签名的 exe 做完整扫描，子进程就绪可能被拖慢到 30 秒以上；
+    // 放宽到 120 秒，避免"有时能打开有时打不开"的超时竞态。
+    const timeout = setTimeout(() => finish(new Error('课程服务启动超时（120 秒），请查看运行日志。')), 120000);
     const failed = error => finish(error);
     const exited = code => finish(new Error(`课程服务启动失败（退出代码 ${code}），请查看运行日志。`));
     const ready = message => {
@@ -111,7 +138,21 @@ async function createWindow() {
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
   });
   window.once('ready-to-show', () => window.show());
-  window.on('close', event => { if (!quitting) { event.preventDefault(); window.hide(); } });
+  window.on('close', event => {
+    if (quitting) return;
+    event.preventDefault();
+    window.hide();
+    if (!trayHintShown && tray && process.platform === 'win32') {
+      trayHintShown = true;
+      try {
+        tray.displayBalloon({
+          title: 'VeryMath 仍在运行',
+          content: '窗口已隐藏到系统托盘。点击托盘图标可重新打开，右键托盘菜单可退出应用。',
+          iconType: 'info',
+        });
+      } catch { /* 系统不支持气泡提示时忽略 */ }
+    }
+  });
   window.on('closed', () => { window = undefined; });
   await window.loadURL(serviceUrl);
 }
@@ -132,6 +173,7 @@ if (!app.requestSingleInstanceLock()) {
     if (stopped) return;
     event.preventDefault();
     stopped = true;
+    destroyTray();
     void stopService().finally(() => { log?.end(); app.quit(); });
   });
   process.on('exit', () => { if (service?.exitCode === null) service.kill('SIGTERM'); });
@@ -173,6 +215,7 @@ if (!app.requestSingleInstanceLock()) {
     if (!isMac) template.push({ label: '帮助', submenu: [{ label: '关于 VeryMath', click: () => app.showAboutPanel() }, { type: 'separator' }, { label: '查看运行日志', click: () => void shell.openPath(app.getPath('logs')) }, { label: '项目主页', click: () => openExternal('https://github.com/VeryMath/VeryMath-textbook-copilot') }] });
     if (isMac) template.push({ label: '帮助', submenu: [{ label: '查看运行日志', click: () => void shell.openPath(app.getPath('logs')) }, { label: '项目主页', click: () => openExternal('https://github.com/VeryMath/VeryMath-textbook-copilot') }] });
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+    createTray();
     await createWindow();
   }).catch(async error => {
     dialog.showErrorBox('VeryMath 启动失败', error.message);
