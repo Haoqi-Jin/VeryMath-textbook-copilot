@@ -9,22 +9,22 @@ import { useEffect, useState } from 'react';
  * 返回 null 表示槽位还没挂载（首帧），调用方回退到原位渲染。
  */
 export function useHeaderSlot(id: string): HTMLElement | null {
-  const [element, setElement] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    setElement(document.getElementById(id));
-  }, [id]);
-  return element;
+    const [element, setElement] = useState<HTMLElement | null>(null);
+    useEffect(() => {
+        setElement(document.getElementById(id));
+    }, [id]);
+    return element;
 }
 
 /** 窄屏时不再往顶栏塞，避免两套控件挤在同一行。 */
 export function useWideHeader(minWidth = 1180): boolean {
-  const [wide, setWide] = useState(() => typeof window !== 'undefined' && window.innerWidth >= minWidth);
-  useEffect(() => {
-    const query = window.matchMedia(`(min-width: ${minWidth}px)`);
-    const sync = () => setWide(query.matches);
-    sync();
-    query.addEventListener('change', sync);
-    return () => query.removeEventListener('change', sync);
-  }, [minWidth]);
-  return wide;
+    const [wide, setWide] = useState(() => typeof window !== 'undefined' && window.innerWidth >= minWidth);
+    useEffect(() => {
+        const query = window.matchMedia(`(min-width: ${minWidth}px)`);
+        const sync = () => setWide(query.matches);
+        sync();
+        query.addEventListener('change', sync);
+        return () => query.removeEventListener('change', sync);
+    }, [minWidth]);
+    return wide;
 }

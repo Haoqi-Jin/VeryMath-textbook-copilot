@@ -1,29 +1,193 @@
-.page-range-picker{margin:10px 0 4px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;min-width:0;}
-.page-range-picker legend{padding:0 5px;font-size:12px;color:var(--text-secondary);}
-.page-range-picker>div{display:flex;align-items:center;gap:10px;}
-.page-range-picker label{display:flex;align-items:center;gap:7px;flex:1;min-width:0;font-size:12px;color:var(--text-secondary);}
-.page-range-picker input{width:100%;min-width:0;max-width:95px;padding:7px 8px;border:1px solid var(--border);border-radius:5px;background:var(--surface);color:var(--text);font:inherit;}
-.page-range-picker input:focus{outline:2px solid var(--accent-border);outline-offset:1px;}
-.page-range-picker p,.selection-help p,.scope-summary{font-size:12px;line-height:1.7;color:var(--text-secondary);margin:8px 0 0;}
-.page-range-picker .scope-error{color:var(--accent);}
-.selection-help{margin:10px 0;padding:10px 12px;border-radius:8px;background:var(--accent-soft);}
-.selection-help p{margin:0 0 6px;}
-.selection-help button{font-size:12px;margin-right:12px;}
-.scope-summary{margin:6px 0 0;}
-.scope-tags{display:flex;flex-wrap:wrap;gap:5px;}
-.scope-dropdown{position:relative;display:inline-flex;min-height:24px;}
+.page-range-picker {
+    margin: 10px 0 4px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    min-width: 0;
+}
+
+.page-range-picker legend {
+    padding: 0 5px;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.page-range-picker>div {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.page-range-picker label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.page-range-picker input {
+    width: 100%;
+    min-width: 0;
+    max-width: 95px;
+    padding: 7px 8px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+}
+
+.page-range-picker input:focus {
+    outline: 2px solid var(--accent-border);
+    outline-offset: 1px;
+}
+
+.page-range-picker p,
+.selection-help p,
+.scope-summary {
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--text-secondary);
+    margin: 8px 0 0;
+}
+
+.page-range-picker .scope-error {
+    color: var(--accent);
+}
+
+.selection-help {
+    margin: 10px 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+}
+
+.selection-help p {
+    margin: 0 0 6px;
+}
+
+.selection-help button {
+    font-size: 12px;
+    margin-right: 12px;
+}
+
+.scope-summary {
+    margin: 6px 0 0;
+}
+
+.scope-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.scope-dropdown {
+    position: relative;
+    display: inline-flex;
+    min-height: 24px;
+}
+
 /* 选择器位于输入框底栏（面板最底部），菜单必须向上展开，否则会被视口裁掉。 */
-.scope-menu{position:absolute;bottom:calc(100% + 6px);left:0;z-index:40;display:flex;flex-direction:column;gap:2px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:4px;box-shadow:0 -4px 16px rgba(0,0,0,.14);min-width:112px;}
-.scope-menu .scope-tag{border:1px solid transparent;border-radius:6px;background:none;width:100%;text-align:left;}
-.scope-menu .scope-tag:hover:not(:disabled){background:var(--surface-subtle);}
-.scope-menu .scope-tag.active{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent);font-weight:600;}
-.scope-tag{padding:3px 9px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text-secondary);font-size:12px;line-height:1.4;cursor:pointer;transition:all .15s;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;}
-.scope-tag:hover:not(:disabled){border-color:var(--accent-border);color:var(--text);}
-.scope-tag.active{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent);font-weight:600;}
-.scope-tag:disabled{opacity:.5;cursor:default;}
-.scope-tag>svg{transition:transform .15s;}
-.scope-tag>svg.flip-up{transform:rotate(180deg);}
-.task-progress .message-progress{min-width:0;align-items:flex-start;}
-.task-progress .message-progress svg{flex-shrink:0;margin-top:3px;}
-.task-progress .message-progress span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.task-progress small{display:block;font-size:11px;color:var(--text-secondary);margin:5px 0 0 22px;line-height:1.6;}
+.scope-menu {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 4px;
+    box-shadow: 0 -4px 16px rgba(0, 0, 0, .14);
+    min-width: 112px;
+}
+
+.scope-menu .scope-tag {
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: none;
+    width: 100%;
+    text-align: left;
+}
+
+.scope-menu .scope-tag:hover:not(:disabled) {
+    background: var(--surface-subtle);
+}
+
+.scope-menu .scope-tag.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.scope-tag {
+    padding: 3px 9px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: all .15s;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.scope-tag:hover:not(:disabled) {
+    border-color: var(--accent-border);
+    color: var(--text);
+}
+
+.scope-tag.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.scope-tag:disabled {
+    opacity: .5;
+    cursor: default;
+}
+
+.scope-tag>svg {
+    transition: transform .15s;
+}
+
+.scope-tag>svg.flip-up {
+    transform: rotate(180deg);
+}
+
+.task-progress .message-progress {
+    min-width: 0;
+    align-items: flex-start;
+}
+
+.task-progress .message-progress svg {
+    flex-shrink: 0;
+    margin-top: 3px;
+}
+
+.task-progress .message-progress span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.task-progress small {
+    display: block;
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin: 5px 0 0 22px;
+    line-height: 1.6;
+}

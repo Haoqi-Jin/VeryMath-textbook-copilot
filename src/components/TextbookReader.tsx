@@ -199,7 +199,7 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
       viewer.setDocument(null);
       linkService.setDocument(null);
       if (viewerRef.current === viewer) viewerRef.current = null;
-      void loadingTask.destroy().catch(() => {});
+      void loadingTask.destroy().catch(() => { });
     };
   }, [book.id, book.url, retry]);
 
@@ -282,31 +282,31 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
 
   const toolbar = (
     <div className="reader-toolbar" aria-label="教材阅读工具">
-        <div className="reader-page-controls">
-          <button type="button" className="reader-icon-button" aria-label="上一页" title="上一页" onClick={() => onPageChange(currentPage - 1)} disabled={currentPage <= 1 || !viewerReady}>
-            <ChevronLeft size={17} />
-          </button>
-          <label className="reader-page-field">
-            <span className="reader-page-label">页码</span>
-            <input aria-label="跳转到页码" inputMode="numeric" value={pageInput} onChange={(event) => setPageInput(event.target.value)} onBlur={() => submitPage()} onKeyDown={(event) => { if (event.key === 'Enter') { submitPage(true); event.currentTarget.blur(); } }} disabled={!viewerReady} />
-            <span className="reader-page-total">/ {totalPages ?? '—'}</span>
-          </label>
-          <button type="button" className="reader-icon-button" aria-label="下一页" title="下一页" onClick={() => onPageChange(currentPage + 1)} disabled={!viewerReady || currentPage >= (totalPages ?? 1)}>
-            <ChevronRight size={17} />
-          </button>
-          <button type="button" className={`reader-icon-button${bookmarked ? ' is-marked' : ''}`} aria-label={bookmarked ? '移除本页书签' : '收藏本页'} title={bookmarked ? '移除本页书签' : '收藏本页'} onClick={onToggleBookmark} disabled={!viewerReady}>
-            <Bookmark size={16} fill={bookmarked ? 'currentColor' : 'none'} />
-          </button>
-        </div>
-        <div className="reader-zoom-controls">
-          <button type="button" className="reader-icon-button" aria-label="缩小教材" title="缩小" disabled={!viewerReady || displayScale <= 0.35} onClick={() => setZoom(Math.max(0.35, displayScale - 0.15))}><Minus size={16} /></button>
-          <span className="reader-zoom-value">{Math.round(displayScale * 100)}%</span>
-          <button type="button" className="reader-icon-button" aria-label="放大教材" title="放大" disabled={!viewerReady || displayScale >= 3} onClick={() => setZoom(Math.min(3, displayScale + 0.15))}><Plus size={16} /></button>
-          <span className="reader-toolbar-divider" />
-          <button type="button" className={`reader-fit-button${zoom === null ? ' is-active' : ''}`} title="适合宽度" aria-label="适合宽度" disabled={!viewerReady} onClick={() => setZoom(null)}><Maximize size={15} /><span>适合宽度</span></button>
-          <a className="reader-icon-button reader-open-link" href={`${book.url}#page=${currentPage}`} target="_blank" rel="noreferrer" title="在新窗口打开原 PDF" aria-label="在新窗口打开原 PDF"><ExternalLink size={15} /></a>
-        </div>
+      <div className="reader-page-controls">
+        <button type="button" className="reader-icon-button" aria-label="上一页" title="上一页" onClick={() => onPageChange(currentPage - 1)} disabled={currentPage <= 1 || !viewerReady}>
+          <ChevronLeft size={17} />
+        </button>
+        <label className="reader-page-field">
+          <span className="reader-page-label">页码</span>
+          <input aria-label="跳转到页码" inputMode="numeric" value={pageInput} onChange={(event) => setPageInput(event.target.value)} onBlur={() => submitPage()} onKeyDown={(event) => { if (event.key === 'Enter') { submitPage(true); event.currentTarget.blur(); } }} disabled={!viewerReady} />
+          <span className="reader-page-total">/ {totalPages ?? '—'}</span>
+        </label>
+        <button type="button" className="reader-icon-button" aria-label="下一页" title="下一页" onClick={() => onPageChange(currentPage + 1)} disabled={!viewerReady || currentPage >= (totalPages ?? 1)}>
+          <ChevronRight size={17} />
+        </button>
+        <button type="button" className={`reader-icon-button${bookmarked ? ' is-marked' : ''}`} aria-label={bookmarked ? '移除本页书签' : '收藏本页'} title={bookmarked ? '移除本页书签' : '收藏本页'} onClick={onToggleBookmark} disabled={!viewerReady}>
+          <Bookmark size={16} fill={bookmarked ? 'currentColor' : 'none'} />
+        </button>
       </div>
+      <div className="reader-zoom-controls">
+        <button type="button" className="reader-icon-button" aria-label="缩小教材" title="缩小" disabled={!viewerReady || displayScale <= 0.35} onClick={() => setZoom(Math.max(0.35, displayScale - 0.15))}><Minus size={16} /></button>
+        <span className="reader-zoom-value">{Math.round(displayScale * 100)}%</span>
+        <button type="button" className="reader-icon-button" aria-label="放大教材" title="放大" disabled={!viewerReady || displayScale >= 3} onClick={() => setZoom(Math.min(3, displayScale + 0.15))}><Plus size={16} /></button>
+        <span className="reader-toolbar-divider" />
+        <button type="button" className={`reader-fit-button${zoom === null ? ' is-active' : ''}`} title="适合宽度" aria-label="适合宽度" disabled={!viewerReady} onClick={() => setZoom(null)}><Maximize size={15} /><span>适合宽度</span></button>
+        <a className="reader-icon-button reader-open-link" href={`${book.url}#page=${currentPage}`} target="_blank" rel="noreferrer" title="在新窗口打开原 PDF" aria-label="在新窗口打开原 PDF"><ExternalLink size={15} /></a>
+      </div>
+    </div>
   );
 
   return (

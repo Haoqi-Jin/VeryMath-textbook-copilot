@@ -215,6 +215,7 @@ textarea {
    gap: 6px;
    flex-shrink: 0
 }
+
 .header-tab-sep {
    width: 1px;
    height: 16px;
@@ -222,6 +223,7 @@ textarea {
    margin: 0 3px;
    flex-shrink: 0
 }
+
 .header-slot {
    display: flex;
    align-items: center;
@@ -230,13 +232,16 @@ textarea {
    flex-shrink: 1;
    overflow: hidden
 }
+
 .header-slot:empty {
    display: none
 }
+
 .header-slot-end {
    margin-left: auto;
    flex-shrink: 0
 }
+
 /* portal 进顶栏后，去掉各自的分隔线与内边距，退化成同一行里的控件 */
 .app-header .reader-toolbar,
 .app-header .copilot-header {
@@ -248,15 +253,19 @@ textarea {
    gap: 3px;
    flex-wrap: nowrap
 }
+
 .app-header .copilot-header .context-card {
    padding: 2px 7px
 }
-.app-header .copilot-header .context-card > div > span {
+
+.app-header .copilot-header .context-card>div>span {
    display: none
 }
+
 .app-header .copilot-header .context-card strong {
    font-size: 11.5px
 }
+
 .app-header .reader-toolbar-divider {
    margin-inline: 4px
 }
@@ -267,6 +276,7 @@ textarea {
    flex-shrink: 0;
    padding: 0 2px
 }
+
 .workspace-label.has-error .status-dot {
    background: var(--warning)
 }
@@ -1091,6 +1101,7 @@ textarea {
    gap: 6px;
    margin-bottom: 5px
 }
+
 .composer-options:empty {
    display: none
 }
@@ -1163,6 +1174,7 @@ textarea {
    margin-top: 4px;
    min-width: 0
 }
+
 .composer-bottom .composer-options {
    display: flex;
    align-items: center;
@@ -1173,6 +1185,7 @@ textarea {
    overflow: visible;
    flex: 1
 }
+
 /* 工具名过长时自身截断，代替父级的 overflow 裁剪。 */
 .composer-bottom .active-skill {
    min-width: 0;
@@ -1181,6 +1194,7 @@ textarea {
    white-space: nowrap;
    flex-shrink: 1
 }
+
 .composer-bottom .scope-tags {
    flex-shrink: 0
 }
