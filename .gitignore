@@ -14,3 +14,9 @@ release/
 /docs/personal-storage-plan.md
 /docs/demo-a.md
 /.course-copilot/
+
+# 本机排障留下的东西：启动日志、快捷方式备份、带机器绝对路径的一次性脚本。
+# 需要保留就放在 scripts/diag/ 下，这个目录整体不进仓库。
+/scripts/diag/
+*.lnk
+*.tmp
