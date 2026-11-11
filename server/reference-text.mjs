@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
-import { join, posix } from 'node:path';
+import { delimiter, join, posix } from 'node:path';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { openPromise } from 'yauzl';
 
@@ -57,12 +57,95 @@ async function readOfficeXml(path, format, signal) {
     return files.get(filename);
   };
 }
-async function ocrLanguage(signal) {
-  const output = await command('tesseract', ['--list-langs'], signal);
-  const languages = output.split(/\r?\n/).map(line => line.trim());
-  const chosen = ['chi_sim', 'chi_tra', 'eng'].filter(language => languages.includes(language));
-  if (!chosen.length) throw new Error('Tesseract 尚未安装中文或英文语言数据。');
-  return { value: chosen.join('+'), message: chosen.some(language => language.startsWith('chi_')) ? '' : '当前文字识别语言为英语；中文扫描资料需要安装 Tesseract 中文语言数据。' };
+// ---- 本地程序查找 ----
+// Tesseract / poppler 的 Windows 安装包默认不写进 PATH，直接调名字会 ENOENT；
+// 这里按「PATH 优先，再查常见安装目录」解析，找不到就返回 null，由调用方降级。
+function toolCandidates(name) {
+  const exe = process.platform === 'win32' ? `${name}.exe` : name;
+  const directories = process.platform === 'win32'
+    ? [
+        join(process.env.ProgramFiles || 'C:\\Program Files', 'Tesseract-OCR'),
+        join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Tesseract-OCR'),
+        join(process.env.LOCALAPPDATA || '', 'Programs', 'Tesseract-OCR'),
+        ...(process.env.PATH || '').split(delimiter).filter(Boolean),
+      ]
+    : ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/opt/local/bin'];
+  return [...new Set([name, ...directories.filter(Boolean).map(directory => join(directory, exe))])];
+}
+
+let tesseractStatus;
+// 中文语言包不写进 Tesseract 安装目录（Program Files 需要管理员权限），改用 --tessdata-dir 指向这里。
+// Windows 上优先 ProgramData：那是纯 ASCII 路径，而 Tesseract 5 的 MinGW 构建遇到中文路径会报
+// “Cannot convert character sequence”，用户目录带中文名时只能靠这一份。
+function extraTessdataDirs() {
+  const dataHome = (process.env.COURSE_COPILOT_HOME || join(homedir(), '.course-copilot'))
+    .replace(/^~(?=\/|$)/, homedir());
+  const dirs = [];
+  if (process.platform === 'win32' && process.env.ProgramData) {
+    dirs.push(join(process.env.ProgramData, 'VeryMath', 'tessdata'));
+  }
+  dirs.push(join(dataHome, 'tools', 'tessdata'));
+  return [...new Set(dirs)];
+}
+
+async function listLanguages(executable, tessdataDir, signal) {
+  const args = ['--list-langs'];
+  if (tessdataDir) args.push('--tessdata-dir', tessdataDir);
+  const output = await command(executable, args, signal);
+  return output.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+}
+
+// 探测一次并缓存：可用时返回 { path, language, tessdataDir, message }，不可用返回 null。
+// 优先用系统自带语言数据；系统缺少中文时退到个人/共享目录里的语言包。
+async function detectTesseract(signal) {
+  if (tesseractStatus !== undefined) return tesseractStatus;
+  const extras = extraTessdataDirs();
+  const hasChinese = language => language === 'chi_sim' || language === 'chi_tra';
+  for (const candidate of toolCandidates('tesseract')) {
+    let systemLanguages;
+    try { systemLanguages = await listLanguages(candidate, '', signal); }
+    catch {
+      if (signal?.aborted) throw signal.reason;
+      continue; // 换下一个候选位置继续找。
+    }
+    if (systemLanguages.some(hasChinese)) {
+      const chosen = ['chi_sim', 'chi_tra', 'eng'].filter(language => systemLanguages.includes(language));
+      tesseractStatus = { path: candidate, language: chosen.join('+'), tessdataDir: '', message: '' };
+      return tesseractStatus;
+    }
+    // 系统只有英文：看看额外语言包目录里有没有中文。
+    for (const extra of extras) {
+      let extraLanguages = [];
+      try { extraLanguages = await listLanguages(candidate, extra, signal); } catch { continue; }
+      const chosenExtra = ['chi_sim', 'chi_tra', 'eng'].filter(language => extraLanguages.includes(language));
+      if (chosenExtra.some(hasChinese)) {
+        tesseractStatus = { path: candidate, language: chosenExtra.join('+'), tessdataDir: extra, message: '' };
+        return tesseractStatus;
+      }
+    }
+    tesseractStatus = {
+      path: candidate, language: systemLanguages.includes('eng') ? 'eng' : '', tessdataDir: '',
+      message: '当前文字识别语言为英语；中文扫描资料需要安装 Tesseract 中文语言数据（chi_sim 或 chi_tra）。',
+    };
+    return tesseractStatus;
+  }
+  tesseractStatus = null;
+  return null;
+}
+
+// pdftoppm 同样常见于 PATH 之外（例如 MiKTeX 或 Homebrew 自己的 bin 目录）。
+let pdftoppmPath;
+async function detectPdftoppm() {
+  if (pdftoppmPath !== undefined) return pdftoppmPath;
+  pdftoppmPath = '';
+  for (const candidate of toolCandidates('pdftoppm')) {
+    try {
+      await command(candidate, ['-v']);
+      pdftoppmPath = candidate;
+      break;
+    } catch { /* 换下一个候选位置继续找。 */ }
+  }
+  return pdftoppmPath;
 }
 
 // ---- 多模态转写（视觉模型）----
@@ -225,8 +308,10 @@ export async function extractReferenceText({ path, format, ocr, signal, onProgre
               // 优先用视觉模型转写（公式用 LaTeX，质量更好）
               if (apiKey) {
                 const image = join(temporary, `page-${number}-vl`);
-                try {
-                  await command('pdftoppm', ['-f', String(number), '-l', String(number), '-singlefile', '-r', '200', '-png', path, image], signal);
+                const raster = await detectPdftoppm();
+                if (!raster) notes.push(`第 ${number} 页视觉模型不可用：缺少 pdftoppm 程序，无法把页面渲染成图片。`);
+                else try {
+                  await command(raster, ['-f', String(number), '-l', String(number), '-singlefile', '-r', '200', '-png', path, image], signal);
                   const vl = await transcribeImageWithVL(image + '.png', apiKey, signal);
                   if (vl?.text) { recognized = vl.text; source = 'vl'; }
                   else if (vl?.error) notes.push(`第 ${number} 页视觉模型不可用，回退本地 OCR：${vl.error}`);
@@ -234,15 +319,23 @@ export async function extractReferenceText({ path, format, ocr, signal, onProgre
                   notes.push(`第 ${number} 页视觉模型异常，回退本地 OCR：${String(error.message).slice(0, 160)}`);
                 }
               }
-              // 回退：本地 tesseract
+              // 回退：本地 tesseract。没装或没有语言数据时只记一条说明，不中断整本提取。
               if (!recognized) {
-                language ||= await ocrLanguage(signal);
-                const image = join(temporary, `page-${number}-ocr`);
-                await command('pdftoppm', ['-f', String(number), '-l', String(number), '-singlefile', '-scale-to', '2200', '-png', path, image], signal);
-                recognized = (await command('tesseract', [image + '.png', 'stdout', '-l', language.value], signal)).trim();
-                if (recognized) source = 'ocr';
+                language ||= await detectTesseract(signal);
+                if (!language?.language) {
+                  notes.push(`第 ${number} 页未能转写：视觉模型不可用，本地也没有可用的 Tesseract 与语言数据。`);
+                } else {
+                  const raster = await detectPdftoppm();
+                  if (!raster) throw new Error('缺少 pdftoppm 程序，无法把扫描页转成图片后识别。');
+                  const image = join(temporary, `page-${number}-ocr`);
+                  await command(raster, ['-f', String(number), '-l', String(number), '-singlefile', '-scale-to', '2200', '-png', path, image], signal);
+                  const ocrArgs = [image + '.png', 'stdout', '-l', language.language];
+                  if (language.tessdataDir) ocrArgs.push('--tessdata-dir', language.tessdataDir);
+                  recognized = (await command(language.path, ocrArgs, signal)).trim();
+                  if (recognized) source = 'ocr';
+                }
               }
-              if (!recognized) notes.push(`第 ${number} 页未识别到文字。`);
+              if (!recognized && language?.language) notes.push(`第 ${number} 页未识别到文字。`);
               text = recognized;
             } else needsOcr = true;
           }
@@ -271,9 +364,15 @@ export async function extractReferenceText({ path, format, ocr, signal, onProgre
         else if (vl?.error) warnings.push(`视觉模型转写不可用，已回退本地 OCR：${vl.error}`);
       }
       if (!text) {
-        const language = await ocrLanguage(signal);
-        text = (await command('tesseract', [path, 'stdout', '-l', language.value], signal)).trim();
-        if (language.message) warnings.push(language.message);
+        const tesseract = await detectTesseract(signal);
+        if (tesseract?.language) {
+          const args = [path, 'stdout', '-l', tesseract.language];
+          if (tesseract.tessdataDir) args.push('--tessdata-dir', tesseract.tessdataDir);
+          text = (await command(tesseract.path, args, signal)).trim();
+          if (tesseract.message) warnings.push(tesseract.message);
+        } else {
+          warnings.push('视觉模型不可用，且本地没有可用的 Tesseract 与语言数据，未能识别图片中的文字。');
+        }
       }
       add({ page: 1, text, source }, 1);
       if (!text) warnings.push('图片中未识别到文字。');
