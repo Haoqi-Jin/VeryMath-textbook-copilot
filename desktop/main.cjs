@@ -1,9 +1,22 @@
 const { app, BrowserWindow, Menu, dialog, shell, session, Tray, nativeImage } = require('electron');
 const { spawn } = require('node:child_process');
-const { createWriteStream } = require('node:fs');
+const { appendFileSync, createWriteStream, mkdirSync } = require('node:fs');
 const { mkdir, readFile, writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { homedir } = require('node:os');
+
+// ELECTRON_RUN_AS_NODE=1 时 Electron 退化成 Node CLI，本文件里的 app 是 undefined，
+// 进程会在下面第一次调用时静默死掉，用户只看到「双击没反应」。留下痕迹再退出。
+if (!process.versions.electron) {
+  try {
+    const dir = join(process.env.APPDATA || homedir(), 'VeryMath');
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, 'launch.log'),
+      `${new Date().toISOString()} 启动失败：进程以 Node 模式运行（ELECTRON_RUN_AS_NODE=${process.env.ELECTRON_RUN_AS_NODE || ''}），`
+      + '请在启动前清除该环境变量。\n');
+  } catch { /* 日志不可写时不影响退出 */ }
+  process.exit(1);
+}
 
 app.setName('VeryMath');
 let window;
@@ -38,6 +51,16 @@ function createTray() {
 function destroyTray() {
   try { tray?.destroy(); } catch { /* 退出阶段忽略托盘释放错误 */ }
   tray = undefined;
+}
+
+// 「双击没反应」只能靠日志定位：每次启动、单实例冲突、唤起窗口都留一条痕。
+// 日志写在用户数据目录（Windows 为 %APPDATA%\VeryMath\launch.log），与课程服务日志分开。
+function logLaunch(message) {
+  try {
+    const dir = app.getPath('userData');
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, 'launch.log'), `${new Date().toISOString()} ${message}\n`);
+  } catch { /* 日志不可写时不影响启动 */ }
 }
 
 function localUrl(value) {
@@ -138,6 +161,9 @@ async function createWindow() {
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
   });
   window.once('ready-to-show', () => window.show());
+  // 关窗不退出：Windows 隐藏到托盘，macOS 收进 Dock（点托盘图标或 Dock 图标再唤回）。
+  // 真正退出走托盘菜单或「文件 → 退出」。窗口保留在同一个进程里，单实例锁不会被僵尸实例占住，
+  // 重复双击由 second-instance 事件唤起已有窗口，而不是新开一个。
   window.on('close', event => {
     if (quitting) return;
     event.preventDefault();
@@ -158,13 +184,23 @@ async function createWindow() {
 }
 
 function showWindow() {
-  if (window) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); }
-  else if (serviceUrl && !quitting) void createWindow();
+  // 重复双击时强制复位退出标志，并把已有窗口拉到最前，避免「点了没反应」。
+  quitting = false;
+  logLaunch('唤起已有窗口');
+  if (window) {
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.setAlwaysOnTop(true);
+    window.focus();
+    window.setAlwaysOnTop(false);
+  } else if (serviceUrl) void createWindow();
 }
 
 if (!app.requestSingleInstanceLock()) {
+  logLaunch('已有实例持有单实例锁，本次启动退出并请求显示窗口');
   app.quit();
 } else {
+  logLaunch(`主进程启动 pid=${process.pid} exe=${process.execPath}`);
   app.on('second-instance', showWindow);
   app.on('activate', showWindow);
   app.on('web-contents-created', (_event, contents) => protectContents(contents));
