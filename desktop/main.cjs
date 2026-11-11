@@ -24,6 +24,7 @@ let tray;
 let trayHintShown = false;
 let service;
 let serviceUrl;
+let accessToken = '';
 let dataDirectory;
 let quitting = false;
 let stopped = false;
@@ -123,7 +124,11 @@ async function startService() {
     const failed = error => finish(error);
     const exited = code => finish(new Error(`课程服务启动失败（退出代码 ${code}），请查看运行日志。`));
     const ready = message => {
-      if (message?.type === 'ready' && Number.isInteger(message.port) && message.port > 0) finish(null, `http://127.0.0.1:${message.port}`);
+      if (message?.type === 'ready' && Number.isInteger(message.port) && message.port > 0) {
+        // 访问令牌随 ready 消息带回来，没有它接口全部 401。
+        if (typeof message.token === 'string') accessToken = message.token;
+        finish(null, `http://127.0.0.1:${message.port}`);
+      }
     };
     function finish(error, url) {
       clearTimeout(timeout);
@@ -180,7 +185,10 @@ async function createWindow() {
     }
   });
   window.on('closed', () => { window = undefined; });
-  await window.loadURL(serviceUrl);
+  // 首次打开带上访问令牌，服务端会把它换成 HttpOnly Cookie 并跳回干净地址。
+  await window.loadURL(accessToken
+    ? `${serviceUrl}/?k=${encodeURIComponent(accessToken)}`
+    : serviceUrl);
 }
 
 function showWindow() {

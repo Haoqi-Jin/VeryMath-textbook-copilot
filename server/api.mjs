@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { extname, resolve, sep } from 'node:path';
 import { codingAgent, getAgentStatus, getSkillAvailability, configureAgent, listModels } from './agent.mjs';
 export { disposeAgent } from './agent.mjs';
+import { createAccessMiddleware } from './access.mjs';
 import { handleCourseApi } from './course-api.mjs';
 import { createGeneratedArtifactSaver, getCoursePaths, outputUrl } from './course-store.mjs';
 import { pageRangeError } from '../shared/page-range.mjs';
@@ -234,17 +235,21 @@ async function handleApi(req, res, next) {
 }
 
 // Vite 开发服务与 Node 正式服务共用这一份接口。
+// 访问校验放在最外层：所有 /api/* 与页面导航都要先过令牌与来源检查。
 export function createApiMiddleware() {
+  const guard = createAccessMiddleware();
   return (req, res, next = () => sendJson(res, 404, { error: '没有找到这个地址。' })) => {
-    void handleApi(req, res, next).catch((error) => {
-      if (res.headersSent) {
-        if (!res.destroyed) res.destroy();
-        return;
-      }
-      const status = Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : error.code === 'ENOENT' ? 404 : 500;
-      const message = error.status ? error.message : status === 404 ? '课程文件不存在，请检查个人课程目录。' : '服务暂时无法处理请求，请查看服务端输出。';
-      if (status === 500) console.error(error);
-      sendJson(res, status, { error: message });
+    guard(req, res, () => {
+      void handleApi(req, res, next).catch((error) => {
+        if (res.headersSent) {
+          if (!res.destroyed) res.destroy();
+          return;
+        }
+        const status = Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : error.code === 'ENOENT' ? 404 : 500;
+        const message = error.status ? error.message : status === 404 ? '课程文件不存在，请检查个人课程目录。' : '服务暂时无法处理请求，请查看服务端输出。';
+        if (status === 500) console.error(error);
+        sendJson(res, status, { error: message });
+      });
     });
   };
 }

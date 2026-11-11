@@ -2,10 +2,24 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 // @ts-expect-error The API is a plain Node module shared with the production server.
 import { createApiMiddleware, disposeAgent } from './server/api.mjs';
+// @ts-expect-error The access token is shared with the production server.
+import { getAccessToken } from './server/access.mjs';
 // @ts-expect-error The model runtime is shared with the production server.
 import { initModelRuntime } from './server/agent.mjs';
 // @ts-expect-error Storage uses the same personal directory in both modes.
 import { getStorageInfo } from './server/course-store.mjs';
+
+// 开发与预览模式同样需要令牌：把带 ?k= 的地址直接打出来，省得对着 401 猜。
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function announceWorkbench(server: any, port: number) {
+  const print = () => {
+    const address = server?.httpServer?.address?.();
+    const actual = typeof address === 'object' && address ? (address as { port: number }).port : port;
+    console.log(`\n  VeryMath 工作台：http://127.0.0.1:${actual}/?k=${getAccessToken()}\n`);
+  };
+  if (server?.httpServer) server.httpServer.once('listening', print);
+  else print();
+}
 
 export default defineConfig({
   plugins: [react(), {
@@ -15,12 +29,14 @@ export default defineConfig({
       await initModelRuntime(directory);
       server.middlewares.use(createApiMiddleware());
       server.httpServer?.once('close', disposeAgent);
+      announceWorkbench(server, server.config.server.port || 5173);
     },
     async configurePreviewServer(server) {
       const { directory } = await getStorageInfo();
       await initModelRuntime(directory);
       server.middlewares.use(createApiMiddleware());
       server.httpServer.once('close', disposeAgent);
+      announceWorkbench(server, server.config.preview.port || 4173);
     },
     closeBundle() { disposeAgent(); },
   }],

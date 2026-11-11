@@ -4,6 +4,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { extname, resolve, sep } from 'node:path';
 import { createApiMiddleware, disposeAgent } from './api.mjs';
+import { getAccessToken } from './access.mjs';
 import { initModelRuntime } from './agent.mjs';
 import { getStorageInfo, disposeReferenceExtractions } from './course-store.mjs';
 
@@ -98,8 +99,9 @@ async function boot() {
   await initModelRuntime(directory);
   server.listen(port, host, () => {
     const actualPort = server.address().port;
-    console.log(`课程工作台：http://${host}:${actualPort}`);
-    process.send?.({ type: 'ready', port: actualPort });
+    // 令牌每次启动重新生成：访问地址必须带上它，否则接口一律 401。
+    console.log(`课程工作台：http://${host}:${actualPort}/?k=${getAccessToken()}`);
+    process.send?.({ type: 'ready', port: actualPort, token: getAccessToken() });
   });
 }
 void boot().catch(error => {
