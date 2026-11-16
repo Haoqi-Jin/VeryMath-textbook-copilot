@@ -42,9 +42,11 @@ export default function CopilotPanel(props: Props) {
   const [rangeEnd, setRangeEnd] = useState(String(page));
   const [templateId, setTemplateId] = useState('');
   const [knowledgeGraphDetail, setKnowledgeGraphDetail] = useState<KnowledgeGraphDetail>('overview');
-  const [toolsOpen, setToolsOpen] = useState(true);
+  // 课程工具改成输入框内的折叠菜单，默认收起，避免遮挡回答区。
+  const [skillsOpen, setSkillsOpen] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
+  const skillMenu = useRef<HTMLDivElement>(null);
   // 宽屏时头部并进顶栏，与教材工具栏同排；窄屏回退到面板内。
   const headerSlot = useHeaderSlot('header-copilot-slot');
   const compactHeader = useWideHeader() && Boolean(headerSlot);
@@ -60,7 +62,7 @@ export default function CopilotPanel(props: Props) {
 
   useEffect(() => {
     if (!props.referenceQuestionId) return;
-    setActiveSkill('chat'); setScope('none'); setToolsOpen(false); input.current?.focus();
+    setActiveSkill('chat'); setScope('none'); setSkillsOpen(false); input.current?.focus();
   }, [props.referenceQuestionId]);
 
   useEffect(() => { if (selectedText) setScope('selection'); else setScope(current => current === 'selection' ? 'none' : current); }, [selectedText]);
@@ -87,13 +89,31 @@ export default function CopilotPanel(props: Props) {
     observer.observe(container);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => { setPrompt(''); setScope('none'); setRangeStart(String(page)); setRangeEnd(String(page)); setActiveSkill('chat'); setTemplateId(''); setKnowledgeGraphDetail('overview'); setToolsOpen(true); }, [book.id]);
+  useEffect(() => { setPrompt(''); setScope('none'); setRangeStart(String(page)); setRangeEnd(String(page)); setActiveSkill('chat'); setTemplateId(''); setKnowledgeGraphDetail('overview'); setSkillsOpen(false); }, [book.id]);
+
+  // 工具菜单是浮层：点击外部或按 Esc 收起，否则会挡住输入框。
+  useEffect(() => {
+    if (!skillsOpen) return;
+    const onPointerDown = (event: PointerEvent) => { if (!skillMenu.current?.contains(event.target as Node)) setSkillsOpen(false); };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setSkillsOpen(false); };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown); };
+  }, [skillsOpen]);
+
+  function pickSkill(id: SkillId, preset: string) {
+    setActiveSkill(id);
+    setPrompt(preset);
+    if (id !== 'chat') setScope(current => current === 'none' ? 'page' : current);
+    setSkillsOpen(false);
+    input.current?.focus();
+  }
 
   function submit() {
     if (!prompt.trim() || busy || scopeError) return;
     props.onSend(activeSkill, prompt.trim(), currentScope, activeSkill === 'knowledge-graph' ? knowledgeGraphDetail : undefined, activeSkill === 'slides' ? templateId || undefined : undefined, currentScope === 'range' ? pageRange : undefined);
     setPrompt('');
-    setToolsOpen(false);
+    setSkillsOpen(false);
   }
 
   const header = (
@@ -108,18 +128,10 @@ export default function CopilotPanel(props: Props) {
     {compactHeader ? createPortal(header, headerSlot!) : header}
 
     <div className="copilot-scroll" ref={conversation}>
-      <section className="tool-section" aria-label="课程工具">
-        <button className="section-label tool-heading" onClick={() => setToolsOpen(!toolsOpen)} aria-expanded={toolsOpen}><span>课程工具 <small>SKILLS</small></span><ChevronDown size={15} className={toolsOpen ? '' : 'rotated'} /></button>
-        {toolsOpen && <div className="skill-grid">{tools.map(tool => <button key={tool.id} className={`skill-tile ${activeSkill === tool.id ? 'selected' : ''}`} aria-pressed={activeSkill === tool.id} onClick={() => { setActiveSkill(tool.id); setPrompt(tool.prompt); if (tool.id !== 'chat') setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }} title={skills.find(item => item.id === tool.id)?.available ? tool.subtitle : `${tool.title}尚待接入，可以先填写要求`}>
-          <span className={`tool-icon tool-${tool.id}`}><tool.icon size={18} /></span><span className="tool-copy"><strong>{tool.title}</strong><small>{tool.subtitle}</small></span>
-          {!skills.find(item => item.id === tool.id)?.available && <span className="pending-dot" aria-label="待接入" />}
-        </button>)}</div>}
-      </section>
-
       {messages.length === 0 ? <div className="copilot-welcome">
         <span className="welcome-spark"><Sparkles size={24} strokeWidth={1.5} /></span>
         <h2>带着问题，读懂这一页</h2>
-        <p>选择一个学习工具，或选中教材中的内容，<br />把你的疑问留在这里。</p>
+        <p>在输入框左下角切换学习工具，或选中教材中的内容，<br />把你的疑问留在这里。</p>
         <div className="starter-prompts">
           <button onClick={() => { setActiveSkill('explain'); setPrompt('这部分内容的核心思想是什么？请用一个直观的例子解释。'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>这部分的核心思想是什么？<ArrowUpRight size={15} /></button>
           <button onClick={() => { setActiveSkill('chat'); setPrompt('学习当前内容前，需要先掌握哪些知识？'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>我需要先掌握哪些知识？<ArrowUpRight size={15} /></button>
@@ -159,7 +171,17 @@ export default function CopilotPanel(props: Props) {
         {currentScope === 'selection' && !selectedText && <div className="selection-help"><p>在教材上拖选文字即可引用。连续多页或扫描教材，请用“指定页码”。</p><button className="text-button" onClick={props.onShowTextbook}>去教材选文字</button><button className="text-button" onClick={() => setScope('range')}>改用指定页码</button></div>}
         {currentScope === 'page' && <p className="scope-summary">本轮范围：PDF 第 {page} 页</p>}
         <textarea ref={input} value={prompt} onChange={event => setPrompt(event.target.value)} placeholder={activeSkill === 'chat' ? '关于这本教材，你想了解什么？' : '补充你的要求…'} aria-label="向 Copilot 输入要求" rows={1} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
-        <div className="composer-bottom"><div className="composer-options"><span className="active-skill"><Sparkles size={12} />{activeTitle}</span><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => setScopeOpen(!scopeOpen)}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button> : <button className="send-button" onClick={submit} disabled={busy || !prompt.trim() || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
+        <div className="composer-bottom"><div className="composer-options"><div className="skill-dropdown" ref={skillMenu}>
+          <button className={`skill-trigger${skillsOpen ? ' open' : ''}`} disabled={busy} aria-haspopup="menu" aria-expanded={skillsOpen} title="切换课程工具" onClick={() => setSkillsOpen(open => !open)}><Sparkles size={12} /><span>{activeTitle}</span><ChevronDown size={12} className={skillsOpen ? 'flip-up' : ''} /></button>
+          {skillsOpen && <div className="skill-menu" role="menu" aria-label="课程工具">{tools.map(tool => {
+            const pending = !skills.find(item => item.id === tool.id)?.available;
+            return <button key={tool.id} role="menuitemradio" aria-checked={activeSkill === tool.id} className={`skill-menu-item${activeSkill === tool.id ? ' active' : ''}`} disabled={busy} onClick={() => pickSkill(tool.id, tool.prompt)} title={pending ? `${tool.title}尚待接入，可以先填写要求` : tool.subtitle}>
+              <span className={`tool-icon tool-${tool.id}`}><tool.icon size={16} /></span><span className="tool-copy"><strong>{tool.title}</strong><small>{tool.subtitle}</small></span>
+              {pending && <span className="pending-dot" aria-label="待接入" />}
+              {activeSkill === tool.id && <Check size={13} className="skill-menu-check" />}
+            </button>;
+          })}</div>}
+        </div><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => setScopeOpen(!scopeOpen)}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button> : <button className="send-button" onClick={submit} disabled={busy || !prompt.trim() || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
       </div>
     </div>
   </aside>;

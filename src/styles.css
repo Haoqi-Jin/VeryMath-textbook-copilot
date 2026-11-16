@@ -26,7 +26,109 @@
    --success: #299779;
    --warning: #95611c;
    --warning-bg: #fff8ec;
-   --warning-border: #edddbf
+   --warning-border: #edddbf;
+   /* 危险色不跟主题走：删除、报错在任何配色下都该是红色。 */
+   --danger: #9a3042;
+   --danger-bg: #fff0f0;
+   --danger-border: #f0d5d8;
+   /* 强调色的半透明衍生色与选中底色也跟着主题走。 */
+   --accent-glow: #a41f351a;
+   --accent-glow-soft: #a41f3510;
+   --selection: #f1d6dc
+}
+
+/* 主题同时换两层：强调色一族 + 中性底色一族（见 src/lib/theme.ts）。
+   底色分三档递进，保证层次不丢：
+   --surface      面板/卡片（最亮，仍接近白，文字对比度最高）
+   --surface-subtle / --surface-muted   页面与分区背景
+   --reader-background  阅读区留白，颜色最明显
+   三档都足够浅（L* > 85），正文 --text #292429 在其上对比度均高于 12:1。
+   注意：--surface 不动纯为了“白纸”，三处 background:white 的卡片（课件纸面等）
+   仍保持真白，因此底色再重也不会把纸张染黄/染绿。 */
+:root[data-theme=forest] {
+   --accent: #2f6b4f;
+   --accent-soft: #f2f8f5;
+   --accent-hover: #245540;
+   --accent-border: #cfe3d8;
+   --selection: #d5e9de;
+   --accent-glow: #2f6b4f1a;
+   --accent-glow-soft: #2f6b4f10;
+   --surface: #eff8f2;
+   --surface-subtle: #e0efe6;
+   --surface-muted: #cfe3d7;
+   --reader-background: #bcd8c5;
+   --border: #c9ddcf;
+   --border-strong: #a9c4b2;
+   /* 底色加深后，弱化文字要跟着变深，否则在新底色上不足 4.5:1。 */
+   --muted: #6b6168
+}
+
+:root[data-theme=amber] {
+   --accent: #8f6a06;
+   --accent-soft: #fdf8ec;
+   --accent-hover: #745505;
+   --accent-border: #ecdcb8;
+   --selection: #f3e5c4;
+   --accent-glow: #8f6a061a;
+   --accent-glow-soft: #8f6a0610;
+   --surface: #fbf3e2;
+   --surface-subtle: #f0e3c8;
+   --surface-muted: #e5d4ae;
+   --reader-background: #dbc79c;
+   --border: #e0d0ac;
+   --border-strong: #c8b58c;
+   --muted: #6b6168
+}
+
+:root[data-theme=indigo] {
+   --accent: #3a4fa8;
+   --accent-soft: #f4f5fb;
+   --accent-hover: #2e3f8a;
+   --accent-border: #d3d8ee;
+   --selection: #dadeef;
+   --accent-glow: #3a4fa81a;
+   --accent-glow-soft: #3a4fa810;
+   --surface: #eff4ff;
+   --surface-subtle: #dee7f8;
+   --surface-muted: #ccd9f0;
+   --reader-background: #b9cbe9;
+   --border: #ccd7ea;
+   --border-strong: #aebedb;
+   --muted: #6b6168
+}
+
+:root[data-theme=teal] {
+   --accent: #0f6f77;
+   --accent-soft: #f1f8f8;
+   --accent-hover: #0b5a61;
+   --accent-border: #cbe2e4;
+   --selection: #d2e8ea;
+   --accent-glow: #0f6f771a;
+   --accent-glow-soft: #0f6f7710;
+   --surface: #eef8f8;
+   --surface-subtle: #d9eded;
+   --surface-muted: #c4dfe2;
+   --reader-background: #b0d4d9;
+   --border: #c7dcde;
+   --border-strong: #a7c4c8;
+   --muted: #6b6168
+}
+
+:root[data-theme=violet] {
+   --accent: #6b3fa0;
+   --accent-soft: #f7f4fb;
+   --accent-hover: #573284;
+   --accent-border: #ded2ee;
+   --selection: #e2d8f0;
+   --accent-glow: #6b3fa01a;
+   --accent-glow-soft: #6b3fa010;
+   --surface: #f4effb;
+   --surface-subtle: #e8def5;
+   --surface-muted: #d9cbeb;
+   --reader-background: #c8b5e0;
+   --border: #ddd0ee;
+   --border-strong: #bfaed8;
+   --muted: #6b6168
 }
 
 * {
@@ -80,7 +182,7 @@ button {
 }
 
 ::selection {
-   background: #f1d6dc
+   background: var(--selection)
 }
 
 svg {
@@ -230,7 +332,16 @@ textarea {
    gap: 4px;
    min-width: 0;
    flex-shrink: 1;
-   overflow: hidden
+   /* 顶栏放不下时改为横向滚动：只写 overflow:hidden 会把右侧控件整个裁掉，
+      用户既看不见也点不到（例如阅读器的「适合宽度」）。 */
+   overflow-x: auto;
+   overflow-y: hidden;
+   scrollbar-width: none;
+   overscroll-behavior-x: contain
+}
+
+.header-slot::-webkit-scrollbar {
+   display: none
 }
 
 .header-slot:empty {
@@ -239,7 +350,23 @@ textarea {
 
 .header-slot-end {
    margin-left: auto;
-   flex-shrink: 0
+   flex-shrink: 1
+}
+
+/* 视口外还有控件时用渐变提示可以继续横滑，滚到尽头提示自动消失 */
+.header-slot.overflow-right {
+   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+   mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent)
+}
+
+.header-slot.overflow-left {
+   -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 20px), transparent);
+   mask-image: linear-gradient(to left, #000 calc(100% - 20px), transparent)
+}
+
+.header-slot.overflow-left.overflow-right {
+   -webkit-mask-image: linear-gradient(to right, transparent, #000 20px, #000 calc(100% - 20px), transparent);
+   mask-image: linear-gradient(to right, transparent, #000 20px, #000 calc(100% - 20px), transparent)
 }
 
 /* portal 进顶栏后，去掉各自的分隔线与内边距，退化成同一行里的控件 */
@@ -252,6 +379,67 @@ textarea {
    background: transparent;
    gap: 3px;
    flex-wrap: nowrap
+}
+
+/* 阅读工具条按内容取宽，超出部分交给外层插槽滚动，而不是自己再套一层滚动 */
+.app-header .reader-toolbar {
+   flex: 0 0 auto;
+   overflow: visible
+}
+
+/* Copilot 头部可以收缩：先压上下文卡片，而不是整排被裁掉 */
+.app-header .copilot-header {
+   flex: 0 1 auto;
+   min-width: 0
+}
+
+/* 顶栏是整窗宽的单行，并排显示时先收文字标签（按钮都带 title 提示），
+   再收重复信息：上下文卡片里的书名和页码，左侧课程名与阅读器页码里已经有了。 */
+@media (max-width: 1700px) {
+
+   /* 分出 9px 给新增的配色按钮，否则 1600 左右最后那个外链按钮会被切掉几个像素。 */
+   .app-header .reader-toolbar-divider {
+      display: none
+   }
+}
+
+@media (max-width: 1680px) {
+   .app-header .reader-fit-button {
+      padding: 5px
+   }
+
+   .app-header .reader-fit-button>span {
+      display: none
+   }
+}
+
+@media (max-width: 1580px) {
+   .app-header .reader-page-label {
+      display: none
+   }
+}
+
+/* 这一档再往下，「在新窗口打开 PDF」最先让位：低频操作，且按钮带 title 与 aria-label。 */
+@media (max-width: 1560px) {
+   .app-header .reader-open-link {
+      display: none
+   }
+}
+
+@media (max-width: 1480px) {
+   .app-header .copilot-header .context-card>div {
+      display: none
+   }
+}
+
+@media (max-width: 1340px) {
+   .app-header .copilot-header .context-card {
+      display: none
+   }
+
+   .app-header .current-course>span {
+      max-width: 150px
+   }
 }
 
 .app-header .copilot-header .context-card {
@@ -898,10 +1086,6 @@ textarea {
    flex-shrink: 0
 }
 
-.tool-section {
-   margin-top: 24px
-}
-
 .section-label {
    font-size: 13px;
    font-weight: 500;
@@ -914,54 +1098,6 @@ textarea {
    font-weight: 450;
    letter-spacing: 1.4px;
    margin-left: 7px
-}
-
-.tool-heading {
-   display: flex;
-   justify-content: space-between;
-   align-items: center;
-   width: 100%;
-   background: none;
-   padding: 0 0 12px
-}
-
-.tool-heading>svg {
-   color: var(--muted)
-}
-
-.rotated {
-   transform: rotate(-90deg)
-}
-
-.skill-grid {
-   display: grid;
-   grid-template-columns: 1fr 1fr;
-   gap: 9px
-}
-
-.skill-tile {
-   display: flex;
-   align-items: center;
-   text-align: left;
-   gap: 9px;
-   position: relative;
-   border: 1px solid var(--border);
-   border-radius: 7px;
-   background: var(--surface);
-   padding: 12px 9px;
-   min-width: 0;
-   transition: transform .15s, background .15s
-}
-
-.skill-tile:hover {
-   background: var(--surface-subtle);
-   border-color: var(--accent-border);
-   transform: translateY(-1px)
-}
-
-.skill-tile.selected {
-   background: var(--accent-soft);
-   border-color: var(--accent-border)
 }
 
 .tool-icon {
@@ -1091,7 +1227,7 @@ textarea {
 
 .composer:focus-within {
    border-color: var(--accent);
-   box-shadow: 0 0 0 3px #a41f3510
+   box-shadow: 0 0 0 3px var(--accent-glow-soft)
 }
 
 .composer-options {
@@ -1104,17 +1240,6 @@ textarea {
 
 .composer-options:empty {
    display: none
-}
-
-.active-skill {
-   display: flex;
-   align-items: center;
-   gap: 5px;
-   padding: 4px 6px;
-   font-size: 11px;
-   color: var(--accent);
-   background: var(--accent-soft);
-   border-radius: 4px
 }
 
 .scope-picker {
@@ -1181,18 +1306,9 @@ textarea {
    gap: 5px;
    margin: 0;
    min-width: 0;
-   /* 不能用 hidden：范围下拉菜单是绝对定位、向上弹出，会被整块裁掉。 */
+   /* 不能用 hidden：工具/范围两个下拉菜单都是绝对定位、向上弹出，会被整块裁掉。 */
    overflow: visible;
    flex: 1
-}
-
-/* 工具名过长时自身截断，代替父级的 overflow 裁剪。 */
-.composer-bottom .active-skill {
-   min-width: 0;
-   overflow: hidden;
-   text-overflow: ellipsis;
-   white-space: nowrap;
-   flex-shrink: 1
 }
 
 .composer-bottom .scope-tags {
@@ -1236,7 +1352,7 @@ textarea {
 }
 
 .send-button:disabled {
-   background: #e6dfe1;
+   background: var(--surface-muted);
    opacity: 1;
    cursor: default;
    color: #9b8a90
@@ -1953,7 +2069,8 @@ dialog::backdrop {
    display: flex;
    align-items: center;
    gap: 9px;
-   background: #352830;
+   /* 深色浮层：用中性深色而不是带紫味的 #352830，才能和任何配色都不冲突。 */
+   background: var(--text);
    color: var(--surface);
    padding: 13px 20px;
    font-size: 13px;
@@ -1988,9 +2105,8 @@ dialog::backdrop {
       padding: 10px 26px 16px
    }
 
-   .skill-tile {
-      padding: 14px 11px;
-      border: 1px solid var(--border)
+   .skill-dropdown {
+      max-width: 100%
    }
 
    .tool-copy strong {
@@ -2051,12 +2167,6 @@ dialog::backdrop {
 
    .copilot-header {
       padding-inline: 18px
-   }
-
-   .skill-tile {
-      gap: 6px;
-      padding: 12px 7px;
-      border: 1px solid var(--border)
    }
 
    .tool-copy small {
@@ -2313,16 +2423,6 @@ dialog::backdrop {
       padding: 10px 24px 16px
    }
 
-   .skill-grid {
-      gap: 10px
-   }
-
-   .skill-tile {
-      padding: 14px 12px;
-      gap: 10px;
-      border: 1px solid var(--border)
-   }
-
    .tool-copy strong {
       font-size: 13px
    }
@@ -2412,7 +2512,7 @@ dialog::backdrop {
    .toast {
       bottom: 18px;
       font-size: 13px;
-      background: #352830;
+      background: var(--text);
       color: var(--surface)
    }
 
@@ -2469,14 +2569,14 @@ dialog::backdrop {
    width: 4px;
    height: 34px;
    border-radius: 4px;
-   background: #cfc1c5;
+   background: var(--border-strong);
    opacity: .8;
    transition: height .15s, background .15s
 }
 
 .column-resizer:hover:before,
 .column-resizer:focus-visible:before {
-   background: #a41f351a
+   background: var(--accent-glow)
 }
 
 .column-resizer:hover>span,
@@ -2656,11 +2756,6 @@ dialog::backdrop {
 .workspace[aria-busy="true"] {
    opacity: .65;
    cursor: wait
-}
-
-.skill-tile.selected .tool-icon,
-.skill-tile.selected .tool-copy strong {
-   color: var(--accent)
 }
 
 /* 本机 Agent 连接 */

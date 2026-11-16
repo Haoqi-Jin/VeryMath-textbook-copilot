@@ -16,8 +16,12 @@ export function useHeaderSlot(id: string): HTMLElement | null {
     return element;
 }
 
-/** 窄屏时不再往顶栏塞，避免两套控件挤在同一行。 */
-export function useWideHeader(minWidth = 1180): boolean {
+/**
+ * 窄屏时不再往顶栏塞，避免两套控件挤在同一行。
+ * 阈值取自实测：低于 1220px 时阅读器工具条与 Copilot 头部合计已放不下，
+ * 并进一行只能靠横滑才能点到「适合宽度」，不如退回各自一行。
+ */
+export function useWideHeader(minWidth = 1220): boolean {
     const [wide, setWide] = useState(() => typeof window !== 'undefined' && window.innerWidth >= minWidth);
     useEffect(() => {
         const query = window.matchMedia(`(min-width: ${minWidth}px)`);

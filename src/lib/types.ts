@@ -76,6 +76,8 @@ export interface PersonalSettings {
   activeCourseId?: string;
   columnWidths?: { sidebar?: number; copilot?: number };
   copilotScale?: number;
+  /** 界面配色 id，取值见 src/lib/theme.ts（服务端也要同步白名单）。 */
+  theme?: string;
 }
 
 export interface CourseReference {

@@ -18,6 +18,9 @@ const generationSnapshots = new Map();
 const referenceExtractions = new Map();
 let referenceExtractionQueue = Promise.resolve();
 const pdfLimit = 100 * 1024 * 1024;
+// 与 src/lib/theme.ts 的 THEMES 保持同步。服务端是 .mjs 读不到 .ts，
+// 所以只能在两边各留一份；新增配色时两处都要改。
+const THEME_IDS = ['crimson', 'forest', 'amber', 'indigo', 'teal', 'violet'];
 
 export function disposeReferenceExtractions() {
   for (const job of referenceExtractions.values()) job.controller.abort();
@@ -224,6 +227,13 @@ export async function updateSettings(value) {
       const scale = value.copilotScale;
       if (!Number.isFinite(scale) || scale < 0.7 || scale > 2) fail(400, '字号缩放设置超出了可用范围。');
       settings.copilotScale = scale;
+    }
+    // 主题 id 必须与 src/lib/theme.ts 的 THEMES 保持一致；未知值直接拒绝，
+    // 否则前端拿到一个配色不存在的 id 会静默回退到默认色，用户以为没生效。
+    if (value.theme !== undefined) {
+      const theme = value.theme;
+      if (typeof theme !== 'string' || !THEME_IDS.includes(theme)) fail(400, '未知的界面配色。');
+      settings.theme = theme;
     }
     await writeJson(path, settings);
     return settings;

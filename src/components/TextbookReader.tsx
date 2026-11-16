@@ -7,6 +7,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import 'pdfjs-dist/web/pdf_viewer.css';
 import type { Book, Chapter } from '../lib/types';
 import { useHeaderSlot, useWideHeader } from '../lib/useHeaderSlot';
+import ThemePicker from './ThemePicker';
 import './textbook-reader.css';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -22,6 +23,8 @@ interface TextbookReaderProps {
   onSelectionChange: (text: string, pages?: { start: number; end: number }) => void;
   bookmarked: boolean;
   onToggleBookmark: () => void;
+  theme: string;
+  onTheme: (next: string) => void;
 }
 
 async function readOutline(pdf: PDFDocumentProxy): Promise<Chapter[]> {
@@ -60,7 +63,7 @@ function pdfErrorMessage(error: unknown) {
   return '教材暂时无法显示，请重试，或在新窗口打开原 PDF。';
 }
 
-export default function TextbookReader({ book, page, navigationId, onPageChange, onVisiblePageChange, onDocumentReady, onTextChange, onSelectionChange, bookmarked, onToggleBookmark }: TextbookReaderProps) {
+export default function TextbookReader({ book, page, navigationId, onPageChange, onVisiblePageChange, onDocumentReady, onTextChange, onSelectionChange, bookmarked, onToggleBookmark, theme, onTheme }: TextbookReaderProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const pagesRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<PDFViewer | null>(null);
@@ -304,6 +307,7 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
         <button type="button" className="reader-icon-button" aria-label="放大教材" title="放大" disabled={!viewerReady || displayScale >= 3} onClick={() => setZoom(Math.min(3, displayScale + 0.15))}><Plus size={16} /></button>
         <span className="reader-toolbar-divider" />
         <button type="button" className={`reader-fit-button${zoom === null ? ' is-active' : ''}`} title="适合宽度" aria-label="适合宽度" disabled={!viewerReady} onClick={() => setZoom(null)}><Maximize size={15} /><span>适合宽度</span></button>
+        <ThemePicker theme={theme} onTheme={onTheme} />
         <a className="reader-icon-button reader-open-link" href={`${book.url}#page=${currentPage}`} target="_blank" rel="noreferrer" title="在新窗口打开原 PDF" aria-label="在新窗口打开原 PDF"><ExternalLink size={15} /></a>
       </div>
     </div>

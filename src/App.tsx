@@ -12,7 +12,9 @@ import CopilotPanel from './components/CopilotPanel';
 import ArtifactViewer, { MaterialsLibrary } from './components/ArtifactViewer';
 import AgentConnection from './components/AgentConnection';
 import CourseReferences from './components/CourseReferences';
+import HeaderSlot from './components/HeaderSlot';
 import { useColumnWidths } from './components/ColumnResizers';
+import { DEFAULT_THEME, isThemeId } from './lib/theme';
 
 type ReaderSection = 'materials' | 'mindmaps' | 'knowledge-graphs' | 'quizzes' | 'slides';
 // 独立成标签的类型不再进入「学习资料」总览。
@@ -261,6 +263,22 @@ export default function App() {
 
   const updateAgentStatus = useCallback((status: AgentStatus) => { setAgentStatus(status); setSkills(skillsFromStatus(status)); }, []);
 
+  // 主题色挂在 <html> 上，整个应用（包括对话框、portal 弹层）一起生效。
+  // 本地先切再加保存：设置走的是串行队列，等往返回来才刷新会让连续切换看起来“没反应”。
+  const savedTheme = isThemeId(workspace.settings?.theme) ? workspace.settings.theme : DEFAULT_THEME;
+  const [themePreview, setThemePreview] = useState<string | null>(null);
+  const themeRequest = useRef(0);
+  const theme = themePreview ?? savedTheme;
+  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  const setTheme = useCallback((next: string) => {
+    const request = ++themeRequest.current;
+    setThemePreview(next);
+    void workspace.savePreferences({ theme: next }).catch(() => { }).finally(() => {
+      // 只有最后一次选择才回收预览，否则连续点击时先返回的响应会把界面拽回去。
+      if (request === themeRequest.current) setThemePreview(null);
+    });
+  }, [workspace.savePreferences]);
+
   return <div className={`app-shell ${outlineOpen ? '' : 'outline-closed'}`}>
     <header className="app-header">
       <button className="brand" onClick={() => setShowBooks(true)} aria-label="打开课程书架"><span className="brand-mark"><img src="/brand-icon.png" alt="VeryMath" /></span></button>
@@ -279,9 +297,10 @@ export default function App() {
         <button className="icon-button settings-button" title="工作区设置" aria-label="工作区设置" onClick={() => setShowSettings(true)}><Settings2 size={17} /></button>
         {openTabs.map(id => { const artifact = artifacts.find(item => item.id === id); return artifact ? <div className={`result-tab ${activeTab === id ? 'active' : ''}`} key={id}><button title={artifact.title} onClick={() => openArtifact(artifact)}>{artifact.title}</button><button aria-label={`关闭${artifact.title}`} onClick={() => closeTab(id)}><X size={12} /></button></div> : null; })}
       </nav>
-      {/* 宽屏时教材工具栏与 Copilot 头部通过 portal 并进这一行，省掉两条独立的行。 */}
-      <div id="header-reader-slot" className="header-slot" />
-      <div id="header-copilot-slot" className="header-slot header-slot-end" />
+      {/* 宽屏时教材工具栏与 Copilot 头部通过 portal 并进这一行，省掉两条独立的行。
+          插槽在放不下时横向滚动，避免右侧控件被裁掉后既看不见也点不到。 */}
+      <HeaderSlot id="header-reader-slot" />
+      <HeaderSlot id="header-copilot-slot" className="header-slot-end" />
       <div className="header-actions"><span className={`workspace-label${workspace.saveError ? ' has-error' : ''}`} title={workspace.saveError || (workspace.pending ? '正在保存…' : '已保存到本机')}><span className={`status-dot ${workspace.saveError ? '' : 'online'}`} /></span></div>
       <input ref={fileInput} type="file" accept="application/pdf,.pdf" hidden onChange={event => void importBook(event.target.files?.[0])} />
     </header>
@@ -314,7 +333,7 @@ export default function App() {
 
       <main id="course-reading" className="reading-panel">
         {book ? <>
-          <div className={`reader-mount ${activeTab === 'textbook' ? '' : 'hidden'}`}><TextbookReader book={book} page={page} navigationId={pageNavigationId} onPageChange={goToPage} onVisiblePageChange={visiblePageChanged} onDocumentReady={documentReady} onTextChange={textReady} onSelectionChange={selectionReady} bookmarked={bookmarks.includes(page)} onToggleBookmark={() => { setBookmarks(current => current.includes(page) ? current.filter(number => number !== page) : [...current, page]); setToast(bookmarks.includes(page) ? '已移除书签。' : `已收藏第 ${page} 页。`); }} /></div>
+          <div className={`reader-mount ${activeTab === 'textbook' ? '' : 'hidden'}`}><TextbookReader theme={theme} onTheme={setTheme} book={book} page={page} navigationId={pageNavigationId} onPageChange={goToPage} onVisiblePageChange={visiblePageChanged} onDocumentReady={documentReady} onTextChange={textReady} onSelectionChange={selectionReady} bookmarked={bookmarks.includes(page)} onToggleBookmark={() => { setBookmarks(current => current.includes(page) ? current.filter(number => number !== page) : [...current, page]); setToast(bookmarks.includes(page) ? '已移除书签。' : `已收藏第 ${page} 页。`); }} /></div>
           <div className={`reader-mount ${activeTab === 'references' ? '' : 'hidden'}`}><CourseReferences key={book.id} book={book} busy={agentBusy || workspace.switching || moving || importing} onWorkingChange={setReferencesWorking} selected={selectedReferences} onSelect={setSelectedReferences} onAsk={() => { setContextArtifactId(null); clearSelection(); setReferenceQuestionId(value => value + 1); setMobileView('copilot'); }} /></div>
           {(['materials', 'mindmaps', 'knowledge-graphs', 'quizzes', 'slides'] as ReaderSection[]).includes(activeTab as ReaderSection) && <MaterialsLibrary artifacts={artifacts} kind={sectionKind(activeTab as ReaderSection)} excludeKinds={activeTab === 'materials' ? Object.values(sectionKinds) : undefined} book={book} onOpen={openArtifact} />}
           {activeArtifact && <ArtifactViewer key={activeArtifact.id} artifact={activeArtifact} onPage={goToPage} book={book} onQuizAction={busy || workspace.switching || moving ? undefined : (question, answer, action) => {

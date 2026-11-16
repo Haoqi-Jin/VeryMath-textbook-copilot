@@ -167,6 +167,124 @@
     transform: rotate(180deg);
 }
 
+/* 课程工具选择器：与范围选择器同处输入框底栏，同样向上展开。 */
+.skill-dropdown {
+    position: relative;
+    display: inline-flex;
+    min-width: 0;
+    flex-shrink: 1;
+}
+
+.skill-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 11px;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: border-color .15s;
+}
+
+.skill-trigger>span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.skill-trigger>svg {
+    flex-shrink: 0;
+    transition: transform .15s;
+}
+
+.skill-trigger>svg.flip-up {
+    transform: rotate(180deg);
+}
+
+.skill-trigger:hover:not(:disabled),
+.skill-trigger.open {
+    border-color: var(--accent-border);
+}
+
+.skill-trigger:disabled {
+    opacity: .55;
+    cursor: default;
+}
+
+.skill-menu {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 236px;
+    max-width: calc(100vw - 32px);
+    /* 8 个工具在常规窗口高度下应能一次看全，窗口很矮时才允许内部滚动。 */
+    max-height: min(60vh, 420px);
+    overflow-y: auto;
+    padding: 4px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 -4px 16px rgba(0, 0, 0, .14);
+}
+
+.skill-menu-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+    transition: background .15s;
+}
+
+.skill-menu-item:hover:not(:disabled) {
+    background: var(--surface-subtle);
+}
+
+.skill-menu-item.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+}
+
+.skill-menu-item.active .tool-icon,
+.skill-menu-item.active .tool-copy strong {
+    color: var(--accent);
+}
+
+.skill-menu-item .tool-icon {
+    width: 20px;
+}
+
+.skill-menu-item .tool-copy small {
+    margin-top: 2px;
+}
+
+.skill-menu-item .pending-dot {
+    top: 7px;
+    right: 7px;
+}
+
+.skill-menu-check {
+    flex-shrink: 0;
+    margin-left: auto;
+    color: var(--accent);
+}
+
 .task-progress .message-progress {
     min-width: 0;
     align-items: flex-start;
