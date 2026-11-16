@@ -1,17 +1,21 @@
-# VeryMath 直接启动器
+# VeryMath direct launcher
+# The packaged exe is unsigned, so ShellExecute (double-click / start / explorer)
+# triggers SmartScreen reputation blocking. CreateProcessW bypasses that layer.
+# Electron hosts may inject ELECTRON_RUN_AS_NODE=1, which turns the exe into a
+# Node CLI; both it and NODE_OPTIONS are removed before launch.
+# DETACHED_PROCESS detaches the app from any console; BREAKAWAY_FROM_JOB keeps
+# it alive after the launching shell/job exits (with fallback when disallowed).
 #
-# 为什么需要它：打包出来的 exe 没有签名，双击走 ShellExecute 时会被 SmartScreen
-# 信誉拦截；另外 Electron 宿主环境常带 ELECTRON_RUN_AS_NODE=1，会让 exe 退化成
-# Node CLI 后静默退出。这里用 CreateProcessW 直接拉起（不经 ShellExecute 那一层），
-# 并在启动前清掉这两个变量；DETACHED_PROCESS 让进程脱离控制台，关终端不会带走它。
+# NOTE: the NSIS-installed exe under D:\aa\Optimization\VeryMath aborts with
+# STATUS_BREAKPOINT (0x80000003) on this machine, while the byte-identical
+# win-unpacked build starts normally. Always default to win-unpacked.
 #
-# 用法（默认使用仓库内的解包构建，可用参数覆盖）：
+# Keep this file ASCII-only. PowerShell 5.1 reads BOM-less .ps1 as ANSI/GBK,
+# so non-ASCII comments corrupt parsing before any code runs.
+#
+# Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts/launch-verymath.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts/launch-verymath.ps1 -Exe "D:\somewhere\VeryMath.exe"
-#
-# 提示：NSIS 安装目录里的那份 exe 在部分机器上会以 STATUS_BREAKPOINT
-# (0x80000003) 立即退出，而 win-unpacked 里的同一版本可以正常启动。
-# 遇到这种情况先用 win-unpacked 验证，再用 -Exe 指到安装目录复现。
 param(
     [string]$Exe,
     [string]$WorkingDirectory,
@@ -40,7 +44,6 @@ function Write-LaunchLog($msg) {
 }
 
 try {
-    # Electron 宿主会注入这两个变量：前者让 exe 变成 Node CLI，后者可能改变启动行为。
     Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
     Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
 
@@ -83,8 +86,6 @@ public static class VMLaunch {
 '@
     }
 
-    # DETACHED_PROCESS (0x8) 脱离控制台；BREAKAWAY_FROM_JOB (0x01000000) 让应用在
-    # 启动它的终端/作业结束时继续存活。并非所有作业都允许 breakaway，故留一个回退。
     $flagSet = @([uint32](0x00000008 -bor 0x01000000), [uint32]0x00000008)
     $ok = $false
     foreach ($flags in $flagSet) {
