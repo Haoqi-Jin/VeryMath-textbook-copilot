@@ -114,7 +114,7 @@ export async function getPiAgentStatus(refresh = false) {
 
   const phase = connected ? 'connected' : authStatus ? 'not-configured' : 'disconnected';
   const messages = {
-    connected: `已连接 ${providerId}，可以开始提问。`,    'not-configured': `请在下方填写 ${providerId} 的 API Key 以连接模型服务。`,
+    connected: `已连接 ${providerId}，可以开始提问。`, 'not-configured': `请在下方填写 ${providerId} 的 API Key 以连接模型服务。`,
     disconnected: '选择一个 provider 并填写 API Key。',
   };
 

@@ -196,10 +196,10 @@ export function createPiTools(context) {
   const renderLectureVideoTool = defineTool({
     name: 'render_lecture_video',
     label: '渲染讲解视频',
-    description: '把分镜渲染成带配音的 mp4 讲解视频，自动排版画面、合成音轨并写入 outputs/videos/。'
+    description: '把分镜渲染成带配音和字幕的 mp4 讲解视频，自动排版画面、合成音轨并写入 outputs/videos/。'
       + '参数：title（视频标题）、segments（分镜数组，每段含 title 页面标题、bullets 页面要点、narration 口播旁白）、'
-      + 'theme（可选，navy/ivory/banner）、voice（可选音色）、speed（可选语速 0.7–1.3）。'
-      + '旁白用口语中文，不要写 LaTeX 公式。返回视频在 outputs 下的相对路径和时长。',
+      + 'theme（可选，navy/ivory/banner）、voice（可选音色）、speed（可选语速 0.7–1.3）、subtitles（可选，默认 burn）。'
+      + '旁白用口语中文，不要写 LaTeX 公式；字幕由旁白自动断句生成。返回视频相对路径、时长与字幕文件。',
     parameters: Type.Object({
       title: Type.String({ description: '视频标题，同时作为文件名' }),
       segments: Type.Array(Type.Object({
@@ -214,6 +214,8 @@ export function createPiTools(context) {
           + 'male_philosophy、male_news、yunze、female_sweet、female_literary、female_news',
       })),
       speed: Type.Optional(Type.Number({ description: '语速倍数，0.7–1.3，默认 1。讲解偏慢可用 0.95', minimum: 0.7, maximum: 1.3 })),
+      subtitles: Type.Optional(Type.Union([Type.Literal('burn'), Type.Literal('file'), Type.Literal('none')],
+        { description: 'burn（默认，字幕烧进画面）| file（只输出 SRT 文件）| none（不加字幕）' })),
     }),
     executionMode: 'sequential',
     execute: async (_toolCallId, params, signal, onUpdate) => {
@@ -224,6 +226,7 @@ export function createPiTools(context) {
           themeId: params.theme || 'navy',
           voice: params.voice,
           speed: params.speed,
+          subtitles: params.subtitles,
           outputsDir,
           signal,
           onProgress: (message) => onUpdate?.({
@@ -232,8 +235,11 @@ export function createPiTools(context) {
           }),
         });
         return {
-          content: [{ type: 'text', text: `讲解视频已生成：${result.relativePath}（${result.segments} 段，约 ${result.seconds} 秒，配音 ${result.voice}）。`
-            + `在结果 JSON 中写 kind 为 video，url 用 "${result.relativePath}"，title 使用视频标题。` }],
+          content: [{
+            type: 'text', text: `讲解视频已生成：${result.relativePath}（${result.segments} 段，约 ${result.seconds} 秒，配音 ${result.voice}`
+              + `${result.subtitlePath ? `，字幕 ${result.subtitlePath}` : '，无字幕'}）。`
+              + `在结果 JSON 中写 kind 为 video，url 用 "${result.relativePath}"，title 使用视频标题。`
+          }],
           details: result,
         };
       } catch (error) {
