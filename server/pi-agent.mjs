@@ -7,6 +7,7 @@ import JSON5 from 'json5';
 import { ModelRuntime, createAgentSession, SessionManager, DefaultResourceLoader, SettingsManager } from '@earendil-works/pi-coding-agent';
 import { getStorageInfo, saveAgentSettings, resolveCourseFile, getCourseReferences } from './course-store.mjs';
 import { getLatexEnvironment } from './latex-environment.mjs';
+import { getVideoEnvironment } from './video-environment.mjs';
 import { slideTemplates, slideTemplateDirectory, selectSlideTemplate } from './slide-templates.mjs';
 import { createPiTools } from './pi-tools.mjs';
 import { tutoringSkills } from './skills/tutoring.mjs';
@@ -104,14 +105,16 @@ export async function getPiAgentStatus(refresh = false) {
   }
 
   const skills = await Promise.all(skillsCatalog.map(async skill => {
-    const path = Object.hasOwn(saved.skillPaths || {}, skill.id) ? saved.skillPaths[skill.id] || null : skill.path;
+    // 用户清空路径意味着“恢复默认”，不是“关掉这个 Skill”。旧版本会把空字符串
+    // 存成 skillPaths[id] = ""，读回来若当成 null 就变成永久未配置，所以这里回退到默认路径。
+    const savedPath = saved.skillPaths?.[skill.id];
+    const path = savedPath || skill.path;
     return { ...skill, path, configured: await readable(path), ...(skill.id === 'slides' ? { templates: slideTemplates } : {}) };
   }));
 
   const phase = connected ? 'connected' : authStatus ? 'not-configured' : 'disconnected';
   const messages = {
-    connected: `已连接 ${providerId}，可以开始提问。`,
-    'not-configured': `请在下方填写 ${providerId} 的 API Key 以连接模型服务。`,
+    connected: `已连接 ${providerId}，可以开始提问。`,    'not-configured': `请在下方填写 ${providerId} 的 API Key 以连接模型服务。`,
     disconnected: '选择一个 provider 并填写 API Key。',
   };
 
@@ -126,11 +129,12 @@ export async function getPiAgentStatus(refresh = false) {
     config: {
       provider: providerId, model: selectedModel,
       baseUrl: selectedBaseUrl || modelConfig.providers?.[providerId]?.baseUrl || providerConfigs[providerId]?.baseUrl || '',
-      providerConfigs, skillPaths: saved.skillPaths || {}
+      providerConfigs, skillPaths: Object.fromEntries(skills.map(skill => [skill.id, skill.path || '']))
     },
     skills,
     busy: activeRun,
     latex: await getLatexEnvironment(refresh),
+    video: await getVideoEnvironment(refresh),
     modelNote: connected ? `已配置 ${models.length} 个可用模型。` : '配置 API Key 后可选择模型。',
   };
 }
@@ -281,6 +285,13 @@ export async function* runPiAgent(request, context) {
 LaTeX 环境检查结果：${JSON.stringify(status.latex)}。编译使用检测到的引擎路径。依赖缺失时保存已完成的源码，明确说明缺少的程序、宏包或字体以及实际编译结果。
 ` : '';
     const teachingInstructions = await readFile(new URL('./prompts/course-tutor.md', import.meta.url), 'utf8');
+    const videoEnvironment = await getVideoEnvironment();
+    const videoInstructions = request.skillId === 'video' || request.artifact?.kind === 'video' ? `
+本轮是讲解视频任务，不要把 mp4 拼装命令写给别人执行，改用 render_lecture_video 工具：它接受 title 与 segments（每段 title/bullets/narration），内部完成排版、配音与合成，并直接写入 outputs/videos/。
+渲染环境检查结果：${JSON.stringify(videoEnvironment)}。${videoEnvironment.ready ? '' : `当前环境不可用（${videoEnvironment.message}），请先向用户说明缺什么，或退一步只交付讲稿，不要谎称视频已生成。`}
+分镜按教材讲解顺序拆成 3–8 段，每段 15–30 秒；旁白写成能直接念的口语中文，不写公式、不写 LaTeX；bullets 是画面上展示的要点，可含 $...$ 公式。
+工具返回后，用它的 relativePath 写结果 JSON（kind 为 video），并在回答里说明视频时长、段数与配音音色。
+` : '';
     const instructions = `${teachingInstructions}
 本次课程任务的文件与工具约定：
 当前课程：${request.book.title}。原始教材：${context.textbookPath}。解析内容：${context.textbookDir}。
@@ -294,6 +305,7 @@ ${referenceInstructions}
 需要用户补充信息时直接在回答中提问。不要要求用户在当前界面执行不存在的交互。
 用户选定的 Skill：${skill ? `${skill.title}，${skill.path}。请先读取并使用它。` : '自由提问，可根据需要读取已配置的 Skill。'}
 ${slidesInstructions}
+${videoInstructions}
 可用 Skills：${JSON.stringify(context.skills.map(({ title, path }) => ({ title, path })))}
 当用户需要图谱、课件、视频、文档等学习资料时，将真实结果写入 ${context.outputsDir} 下对应的类型子目录，同时将界面展示内容写入 ${resultPath}（UTF-8 JSON 对象，id 为 ${resultId}，title 为资料标题）。
 根据结果选择 kind 及字段：markdown 使用 content；quiz 使用 questions:[{id,prompt,knowledgePoint?,difficulty?,page?,hints?,answer?,explanation?}]；mindmap 使用 nodes:[{id,label,page?}]、edges:[{source,target,label?}]；knowledge-graph 必须读取知识图谱 Skill 及其 references/schema.md，使用 schemaVersion:2；PDF 课件使用 kind:slides、chapters:[{title,url,filename?}]；文字课件使用 kind:slides、slides:[{title,content}]；video 或 file 使用 url 和可选 filename。
@@ -345,7 +357,7 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
       agentDir: agentDir,
       model,
       modelRuntime,
-      tools: ['read', shellTool, 'edit', 'write', 'read_textbook_pages', 'read_file', 'list_outputs', 'search_textbook_pages'],
+      tools: ['read', shellTool, 'edit', 'write', 'read_textbook_pages', 'read_file', 'list_outputs', 'search_textbook_pages', 'render_lecture_video'],
       customTools: piTools,
       resourceLoader: loader,
       sessionManager: SessionManager.inMemory(),
@@ -369,6 +381,10 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
         if (text) { hasText = true; eventQueue.push({ type: 'text', content: text }); }
       } else if (event.type === 'tool_execution_start') {
         eventQueue.push({ type: 'progress', message: `正在执行: ${event.toolName}` });
+      } else if (event.type === 'tool_execution_update') {
+        // 视频渲染要跑几分钟，工具自己上报阶段，否则界面看起来像卡死。
+        const step = event.partialResult?.details?.progress;
+        if (typeof step === 'string' && step) eventQueue.push({ type: 'progress', message: step });
       } else if (event.type === 'tool_execution_end') {
         eventQueue.push({ type: 'progress', message: '工具执行完成' });
       } else if (event.type === 'auto_retry_start') {

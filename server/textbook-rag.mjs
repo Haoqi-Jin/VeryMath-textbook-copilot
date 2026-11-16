@@ -8,12 +8,11 @@
 //   - 索引按 PDF 页粒度落盘为一个 JSON，避免每次问答都重抽全文。
 //   - 失败降级：embedding 服务挂了时，退回按页纯文本关键词匹配，保证工具不崩。
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
-import { homedir } from 'node:os';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { ECNU_BASE as EMBED_BASE, resolveEcnuKey } from './ecnu-key.mjs';
 
-const EMBED_BASE = 'https://chat.ecnu.edu.cn/open/api/v1';
 const EMBED_MODEL = 'ecnu-embedding-small';
 const EMBED_DIM = 1024;
 const EMBED_BATCH = 32;             // ChatECNU 单批上限，超上限按多次调用计费
@@ -83,21 +82,9 @@ export async function embedMany(texts, apiKey, onBatch) {
   return out;
 }
 
-// 取 ChatECNU API key：环境变量优先，否则读 custom provider 的 auth.json
-async function resolveApiKey() {
-  if (process.env.CHATECNU_API_KEY) return process.env.CHATECNU_API_KEY;
-  try {
-    const authPath = resolve(process.env.COURSE_COPILOT_HOME
-      ? process.env.COURSE_COPILOT_HOME.replace(/^~(?=\/|$)/, homedir())
-      : join(homedir(), '.course-copilot'), 'agent', 'auth.json');
-    const auth = JSON.parse(await readFile(authPath, 'utf8'));
-    const key = auth?.custom?.key;
-    if (typeof key === 'string' && key.trim()) return key.trim();
-  } catch {
-    /* 读不到就交回调用方报错 */
-  }
-  throw new Error('找不到 ChatECNU API key，请设置环境变量 CHATECNU_API_KEY 或在 VeryMath 里配置 custom provider。');
-}
+// 取 ChatECNU API key：环境变量优先，否则读 custom provider 的 auth.json。
+// 实现集中在 ecnu-key.mjs，语音与重排序模块共用同一套逻辑。
+async function resolveApiKey() { return resolveEcnuKey(); }
 
 // 抽整本教材每页文字（只抽文字层；无文字层的页标记为空，便于后续视觉兜底）
 export async function extractPages({ pdfPath, onPage }) {

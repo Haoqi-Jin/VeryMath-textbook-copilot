@@ -5,6 +5,7 @@ import { resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { buildIndex, searchIndex, defaultKey } from './textbook-rag.mjs';
+import { renderLectureVideo as renderVideo } from './video-render.mjs';
 
 const readPagesScript = fileURLToPath(new URL('../skills/textbook-parse/scripts/read-pages.mjs', import.meta.url));
 
@@ -192,5 +193,58 @@ export function createPiTools(context) {
     },
   });
 
-  return [readTextbookPages, readFileTool, writeFileTool, listOutputsTool, searchTextbookTool];
+  const renderLectureVideoTool = defineTool({
+    name: 'render_lecture_video',
+    label: '渲染讲解视频',
+    description: '把分镜渲染成带配音的 mp4 讲解视频，自动排版画面、合成音轨并写入 outputs/videos/。'
+      + '参数：title（视频标题）、segments（分镜数组，每段含 title 页面标题、bullets 页面要点、narration 口播旁白）、'
+      + 'theme（可选，navy/ivory/banner）、voice（可选音色）、speed（可选语速 0.7–1.3）。'
+      + '旁白用口语中文，不要写 LaTeX 公式。返回视频在 outputs 下的相对路径和时长。',
+    parameters: Type.Object({
+      title: Type.String({ description: '视频标题，同时作为文件名' }),
+      segments: Type.Array(Type.Object({
+        title: Type.String({ description: '本段页面标题' }),
+        bullets: Type.Optional(Type.Array(Type.String(), { description: '本段页面要点，可含 $...$ 公式' })),
+        narration: Type.String({ description: '本段口播旁白，口语中文，60–150 字，不要写公式或 LaTeX 命令' }),
+      }), { minItems: 1, maxItems: 12, description: '分镜，按讲解顺序排列' }),
+      theme: Type.Optional(Type.Union([Type.Literal('navy'), Type.Literal('ivory'), Type.Literal('banner')],
+        { description: '画面模板，默认 navy' })),
+      voice: Type.Optional(Type.String({
+        description: '配音音色：male_steady（默认，稳重学长）、liwa（女声）、xiayu、male_warm、'
+          + 'male_philosophy、male_news、yunze、female_sweet、female_literary、female_news',
+      })),
+      speed: Type.Optional(Type.Number({ description: '语速倍数，0.7–1.3，默认 1。讲解偏慢可用 0.95', minimum: 0.7, maximum: 1.3 })),
+    }),
+    executionMode: 'sequential',
+    execute: async (_toolCallId, params, signal, onUpdate) => {
+      try {
+        const result = await renderVideo({
+          title: params.title,
+          segments: params.segments,
+          themeId: params.theme || 'navy',
+          voice: params.voice,
+          speed: params.speed,
+          outputsDir,
+          signal,
+          onProgress: (message) => onUpdate?.({
+            content: [{ type: 'text', text: message }],
+            details: { progress: message },
+          }),
+        });
+        return {
+          content: [{ type: 'text', text: `讲解视频已生成：${result.relativePath}（${result.segments} 段，约 ${result.seconds} 秒，配音 ${result.voice}）。`
+            + `在结果 JSON 中写 kind 为 video，url 用 "${result.relativePath}"，title 使用视频标题。` }],
+          details: result,
+        };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `讲解视频生成失败：${error.message}` }],
+          details: { error: error.message },
+          isError: true,
+        };
+      }
+    },
+  });
+
+  return [readTextbookPages, readFileTool, writeFileTool, listOutputsTool, searchTextbookTool, renderLectureVideoTool];
 }

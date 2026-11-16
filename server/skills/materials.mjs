@@ -11,7 +11,7 @@ export const materialsSkills = [
   {
     id: 'video',
     title: '讲解视频',
-    description: '把选定内容制作成讲解视频。',
-    path: null,
+    description: '把选定内容写成讲解分镜，自动配音并渲染成 mp4 视频。',
+    path: fileURLToPath(new URL('../../skills/video/SKILL.md', import.meta.url)),
   },
 ];

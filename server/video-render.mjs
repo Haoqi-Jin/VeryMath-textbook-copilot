@@ -1,0 +1,293 @@
+import { spawn } from 'node:child_process';
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getVideoEnvironment } from './video-environment.mjs';
+import { DEFAULT_TTS_VOICE, ecnuSpeech, isTtsVoice, ttsVoiceLabel } from './speech.mjs';
+
+// 讲解视频的渲染管线：LaTeX 出画面 → pdftoppm 出帧 → 系统语音配音 → ffmpeg 按音长铺帧合成。
+// 全流程只接受结构化输入（标题、要点、旁白），不执行模型拼出来的命令。
+
+const beamerRoot = fileURLToPath(new URL('../skills/textbook-to-ppt/assets/beamer/', import.meta.url));
+const FRAME_WIDTH = 1280;
+const TAIL_SECONDS = 0.8;
+const MIN_SECONDS = 2.5;
+const MAX_SEGMENTS = 12;
+const MAX_BULLETS = 6;
+
+class RenderError extends Error {}
+
+function run(command, args, options = {}) {
+  const { signal, timeout = 180000, cwd } = options;
+  return new Promise((resolvePromise, reject) => {
+    if (signal?.aborted) { reject(new RenderError('渲染已取消。')); return; }
+    const child = spawn(command, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (error) reject(error); else resolvePromise(value);
+    };
+    const onAbort = () => child.kill();
+    const timer = setTimeout(() => { child.kill(); finish(new RenderError(`${basename(command)} 执行超时，已中止。`)); }, timeout);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('error', error => finish(new RenderError(`${basename(command)} 无法启动：${error.message}`)));
+    child.on('close', (code) => {
+      if (code === 0) finish(null, { stdout, stderr });
+      else finish(new RenderError(`${basename(command)} 执行失败（退出代码 ${code}）。${tailOf(stderr || stdout)}`));
+    });
+  });
+}
+
+// TeX 日志末尾才是真正的错误原因，前面几百行都是加载过程。
+function tailOf(text, lines = 12) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return '';
+  return trimmed.split(/\r?\n/).slice(-lines).join('\n');
+}
+
+const LATEX_ESCAPES = {
+  '\\': '\\textbackslash{}', '&': '\\&', '%': '\\%', '$': '\\$', '#': '\\#',
+  '_': '\\_', '{': '\\{', '}': '\\}', '~': '\\textasciitilde{}', '^': '\\textasciicircum{}',
+};
+
+function escapeLatex(text) {
+  return String(text ?? '').replace(/[\\&%$#_{}~^]/g, character => LATEX_ESCAPES[character]);
+}
+
+// 幻灯片正文允许写 $...$ 公式：数学段原样保留，其余部分转义，避免 a_1 之类把编译打挂。
+function latexSafe(text) {
+  return String(text ?? '')
+    .split(/(\$\$[\s\S]*?\$\$|\$[^$]*\$)/g)
+    .map((part, index) => (index % 2 === 1 ? part : escapeLatex(part)))
+    .join('');
+}
+
+// 旁白要念出来，公式和 LaTeX 命令必须先处理掉，否则会念成 "x 上标 2"。
+function speechText(text) {
+  const cleaned = String(text ?? '')
+    .replace(/\$\$[\s\S]*?\$\$/g, ' ')
+    .replace(/\$[^$]*\$/g, ' ')
+    .replace(/\\[a-zA-Z]+\*?(\[[^\]]*\])?(\{[^{}]*\})?/g, ' ')
+    .replace(/[{}$\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || String(text ?? '').trim();
+}
+
+function sanitizeSegments(segments) {
+  if (!Array.isArray(segments) || !segments.length) throw new RenderError('分镜不能为空。');
+  if (segments.length > MAX_SEGMENTS) throw new RenderError(`分镜最多 ${MAX_SEGMENTS} 段，请合并相邻内容。`);
+  return segments.map((segment, index) => {
+    const narration = speechText(segment?.narration);
+    if (!narration) throw new RenderError(`第 ${index + 1} 段缺少旁白。`);
+    if (narration.length > 900) throw new RenderError(`第 ${index + 1} 段旁白过长，请拆成两段（每段 60–150 字最自然）。`);
+    return {
+      title: String(segment?.title ?? '').trim() || `第 ${index + 1} 部分`,
+      bullets: (Array.isArray(segment?.bullets) ? segment.bullets : [])
+        .map(item => String(item ?? '').trim()).filter(Boolean).slice(0, MAX_BULLETS),
+      narration,
+    };
+  });
+}
+
+// 折行交给 LaTeX：手工按宽度切会把 $...$ 公式切成两半，latexSafe 逐行处理时
+// 会把它当成普通文本转义，公式就变成一串 \textbackslash{}。
+function itemLine(bullet) {
+  return `  \\item ${latexSafe(bullet)}`;
+}
+
+function buildSource(title, segments) {
+  const frames = segments.map(segment => {
+    const body = segment.bullets.length
+      ? `\\begin{itemize}\\setlength{\\itemsep}{10pt}\n${segment.bullets.map(itemLine).join('\n')}\n\\end{itemize}`
+      : '';
+    // [t] 让正文从标题下方开始；默认垂直居中会在标题和要点之间留出一大片空白。
+    return `\\begin{frame}[t]{${latexSafe(segment.title)}}\n${body}\n\\end{frame}`;
+  });
+  return `\\documentclass[aspectratio=169,11pt]{beamer}
+\\input{preamble.tex}
+\\title{${latexSafe(title)}}
+\\begin{document}
+${frames.join('\n\n')}
+\\end{document}
+`;
+}
+
+// WAV 头足够算时长；机器上没有 ffprobe 时靠它兜底，避免多一个硬依赖。
+async function wavDuration(path) {
+  const buffer = await readFile(path);
+  if (buffer.length < 44 || buffer.toString('ascii', 0, 4) !== 'RIFF') return 0;
+  let offset = 12;
+  let byteRate = 0;
+  while (offset + 8 <= buffer.length) {
+    const id = buffer.toString('ascii', offset, offset + 4);
+    const size = buffer.readUInt32LE(offset + 4);
+    if (id === 'fmt ' && offset + 20 <= buffer.length) byteRate = buffer.readUInt32LE(offset + 16);
+    if (id === 'data') return byteRate ? size / byteRate : 0;
+    offset += 8 + size + (size % 2);
+  }
+  return 0;
+}
+
+async function audioDuration(ffprobe, path, cwd) {
+  if (ffprobe) {
+    try {
+      const { stdout } = await run(ffprobe, ['-v', 'error', '-show_entries', 'format=duration',
+        '-of', 'default=noprint_wrappers=1:nokey=1', basename(path)], { cwd, timeout: 30000 });
+      const value = Number.parseFloat(stdout.trim());
+      if (Number.isFinite(value) && value > 0) return value;
+    } catch { /* 退回 WAV 头解析。 */ }
+  }
+  return wavDuration(path);
+}
+
+const SPEECH_SCRIPT = [
+  '$ErrorActionPreference = "Stop"',
+  'Add-Type -AssemblyName System.Speech',
+  '$text = [System.IO.File]::ReadAllText($args[0], [System.Text.Encoding]::UTF8)',
+  '$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer',
+  'if ($args[2]) { try { $synth.SelectVoice($args[2]) } catch { } }',
+  '$synth.Rate = [int]$args[3]',
+  '$synth.SetOutputToWaveFile($args[1])',
+  '$synth.Speak($text)',
+  '$synth.Dispose()',
+].join('\n');
+
+async function speak(environment, workDir, index, text, options, signal) {
+  const { voice = DEFAULT_TTS_VOICE, speed = 1 } = options;
+  // ChatECNU 音色明显比系统语音自然，优先用；网络或额度问题再退回本机语音。
+  if (environment.tts === 'ecnu') {
+    try {
+      const result = await ecnuSpeech({ text, outPath: join(workDir, `narration-${index}.mp3`), voice, speed, signal });
+      return { path: result.path, provider: 'ecnu', voice: result.voice };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      options.onFallback?.(error.message);
+    }
+  }
+  const textPath = join(workDir, `narration-${index}.txt`);
+  const audioPath = join(workDir, `narration-${index}.wav`);
+  await writeFile(textPath, text, 'utf8');
+  const scriptPath = join(workDir, 'speak.ps1');
+  await writeFile(scriptPath, SPEECH_SCRIPT, 'latin1');
+  await run(environment.shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', scriptPath, textPath, audioPath, environment.voice, '-1'], { signal, timeout: 120000 });
+  return { path: audioPath, provider: 'system', voice: environment.voice };
+}
+
+function slugify(title) {
+  const cleaned = String(title || '').replace(/[\\/:*?"<>|\r\n\t]/g, ' ').replace(/\s+/g, '-').replace(/^-+|-+$/g, '');
+  return (cleaned || 'lecture').slice(0, 48);
+}
+
+export async function renderLectureVideo({ title, segments, themeId = 'navy', voice = DEFAULT_TTS_VOICE, speed = 1, outputsDir, signal, onProgress }) {
+  const report = (message) => onProgress?.(message);
+  const environment = await getVideoEnvironment();
+  if (!environment.ready) throw new RenderError(environment.message);
+
+  const safeTitle = String(title || '').trim() || '教材讲解';
+  const storyboard = sanitizeSegments(segments);
+  const theme = ['navy', 'ivory', 'banner'].includes(themeId) ? themeId : 'navy';
+  const narrationSpeed = Number.isFinite(speed) ? Math.min(Math.max(speed, 0.7), 1.3) : 1;
+  const requestedVoice = isTtsVoice(voice) ? voice : DEFAULT_TTS_VOICE;
+  const stamp = Date.now().toString(36);
+  const workDir = resolve(outputsDir, '.build', `video-${stamp}`);
+  await mkdir(workDir, { recursive: true });
+
+  try {
+    report(`正在排版 ${storyboard.length} 页画面…`);
+    await copyFile(join(beamerRoot, 'preamble.tex'), join(workDir, 'preamble.tex'));
+    await copyFile(join(beamerRoot, 'themes', `${theme}.tex`), join(workDir, 'theme.tex'));
+    await writeFile(join(workDir, 'main.tex'), buildSource(safeTitle, storyboard), 'utf8');
+    // 外部程序一律用相对文件名 + cwd 调用：MiKTeX 在含中文的绝对路径上会找不到输入文件
+    // （课程数据目录就在 %APPDATA%\VeryMath 下，用户名常带中文）。
+    await run(environment.engine, ['-interaction=nonstopmode', '-halt-on-error', '-output-directory', '.', 'main.tex'],
+      { cwd: workDir, signal, timeout: 180000 });
+
+    report('正在把页面转成画面帧…');
+    // 转帧必须用能解析 Adobe-GB1 CMap 的程序：ctex/fandol 嵌的是 CID-keyed CFF 字体，
+    // poppler 缺少 poppler-data 时会把中文整片渲染成空白，画面看着像“标题丢了”。
+    const rasterizer = environment.rasterizer;
+    if (rasterizer?.kind === 'ghostscript') {
+      // gs 不接受把分辨率拆成两个参数，必须写成 -r200。
+      await run(rasterizer.command, ['-dNOPAUSE', '-dBATCH', '-dSAFER', '-sDEVICE=png16m',
+        '-dTextAlphaBits=4', '-dGraphicsAlphaBits=4', '-r200', '-sOutputFile=frame-%d.png', 'main.pdf'],
+      { cwd: workDir, signal, timeout: 120000 });
+    } else {
+      await run(rasterizer.command, ['-png', '-r', '200', 'main.pdf', 'frame'],
+        { cwd: workDir, signal, timeout: 120000 });
+    }
+    const frames = (await readdir(workDir)).filter(name => /^frame-\d+\.png$/.test(name))
+      .sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
+    if (frames.length !== storyboard.length) {
+      throw new RenderError(`画面帧数量（${frames.length}）与分镜（${storyboard.length}）不一致，请检查 LaTeX 内容。`);
+    }
+
+    const parts = [];
+    let total = 0;
+    let voiceUsed = '';
+    let ttsProvider = '';
+    for (let index = 0; index < storyboard.length; index += 1) {
+      const segment = storyboard[index];
+      report(`正在配音并合成第 ${index + 1}/${storyboard.length} 段：${segment.title}`);
+      const audio = await speak(environment, workDir, index + 1, segment.narration,
+        { voice: requestedVoice, speed: narrationSpeed,
+          onFallback: message => report(`在线配音不可用，改用本机语音：${message}`) }, signal);
+      voiceUsed = audio.provider === 'ecnu' ? `ChatECNU ${ttsVoiceLabel(audio.voice)}` : audio.voice;
+      ttsProvider = audio.provider;
+      const duration = Math.max(await audioDuration(environment.ffprobe, audio.path, workDir), MIN_SECONDS);
+      const partName = `part-${index + 1}.mp4`;
+      await run(environment.ffmpeg, ['-y', '-loop', '1', '-framerate', '30', '-i', frames[index],
+        '-i', basename(audio.path),
+        '-af', `apad=pad_dur=${TAIL_SECONDS}`,
+        '-vf', `scale=${FRAME_WIDTH}:-2,format=yuv420p`,
+        '-t', (duration + TAIL_SECONDS).toFixed(2),
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-r', '30',
+        '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2',
+        '-movflags', '+faststart', partName], { cwd: workDir, signal, timeout: 240000 });
+      parts.push(partName);
+      total += duration + TAIL_SECONDS;
+    }
+
+    report('正在合并成完整视频…');
+    const listPath = join(workDir, 'parts.txt');
+    await writeFile(listPath, parts.map(part => `file '${part}'`).join('\n'), 'utf8');
+    const merged = join(workDir, 'lecture.mp4');
+    await run(environment.ffmpeg, ['-y', '-f', 'concat', '-safe', '0', '-i', 'parts.txt', '-c', 'copy',
+      '-movflags', '+faststart', 'lecture.mp4'], { cwd: workDir, signal, timeout: 240000 });
+
+    const filename = `${slugify(safeTitle)}-${stamp}.mp4`;
+    await mkdir(resolve(outputsDir, 'videos'), { recursive: true });
+    const target = resolve(outputsDir, 'videos', filename);
+    await copyFile(merged, target);
+
+    // 中间帧和配音已经进了 mp4，留在 .build 里只会拖慢课程备份。
+    await Promise.all([...frames.map(name => rm(join(workDir, name), { force: true })),
+      ...storyboard.flatMap((_, index) => [rm(join(workDir, `narration-${index + 1}.wav`), { force: true }),
+        rm(join(workDir, `narration-${index + 1}.mp3`), { force: true }),
+        rm(join(workDir, `narration-${index + 1}.txt`), { force: true })])]);
+
+    return {
+      relativePath: `videos/${filename}`,
+      absolutePath: target,
+      seconds: Math.round(total),
+      segments: storyboard.length,
+      theme,
+      voice: voiceUsed,
+      tts: ttsProvider,
+      workDir,
+    };
+  } catch (error) {
+    const log = join(workDir, 'main.log');
+    const logText = await readFile(log, 'utf8').catch(() => '');
+    const reason = logText ? `\n${tailOf(logText, 16)}` : '';
+    throw new RenderError(`${error.message}${reason}`);
+  }
+}

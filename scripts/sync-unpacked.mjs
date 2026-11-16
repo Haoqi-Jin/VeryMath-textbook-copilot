@@ -14,11 +14,14 @@ import { join, resolve } from 'node:path';
 const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 // dist 用镜像模式（清掉带 hash 的旧 bundle）；其余用覆盖模式（保留其它运行时文件）。
+// skills 也要同步：Skill 的 SKILL.md 与 Beamer 模板是运行时读取的，不同步会让打包版
+// 找不到 skills/video/SKILL.md 而把「讲解视频」判为未配置。
 const targets = [
   { source: 'dist', mirror: true },
   { source: 'server', mirror: false },
   { source: 'shared', mirror: false },
   { source: 'desktop', mirror: false },
+  { source: 'skills', mirror: false },
 ];
 
 // 运行中覆盖文件会让 Electron 加载到半新半旧的资源，因此直接拒绝同步。
