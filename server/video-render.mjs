@@ -221,7 +221,8 @@ function buildAss(items) {
 }
 
 // WAV 头足够算时长；机器上没有 ffprobe 时靠它兜底，避免多一个硬依赖。
-async function wavDuration(path) {    const buffer = await readFile(path);
+async function wavDuration(path) {
+    const buffer = await readFile(path);
     if (buffer.length < 44 || buffer.toString('ascii', 0, 4) !== 'RIFF') return 0;
     let offset = 12;
     let byteRate = 0;

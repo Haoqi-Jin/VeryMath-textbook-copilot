@@ -105,7 +105,8 @@ async function inspect() {
         resolveEcnuKey().catch(() => ''),
     ]);
     // TeX 发行版常把自己的目录只写进 PATH 的尾部，这里补上 pdftoppm 所在目录再查一遍。
-    const rasterizer = await findRasterizer(pdftoppm ? [...directories, dirname(pdftoppm)] : directories);    const libass = await hasSubtitleFilter(ffmpeg);
+    const rasterizer = await findRasterizer(pdftoppm ? [...directories, dirname(pdftoppm)] : directories);
+    const libass = await hasSubtitleFilter(ffmpeg);
     const chinese = voices.filter(voice => /^zh(-|_)?(CN|Hans)?/i.test(voice.culture) || /Huihui|Yaoyao|Kangkang|Xiaoxiao|Yunxi|Xiaoyi/i.test(voice.name));
     const voice = VOICE_PREFERENCE.find(name => chinese.some(item => item.name === name)) || chinese[0]?.name || '';
 
