@@ -111,19 +111,26 @@ export async function extractPages({ pdfPath, onPage }) {
   }
 }
 
-// 建索引：抽全本 + 向量化 + 落盘
+// 建索引：抽全本 + 向量化 + 落盘。
+// 没配 ChatECNU key（用 OpenAI/Anthropic 等别的服务商的人）时，只落纯文本页，
+// 检索自动走关键词匹配——功能降级但不断掉，仍能按页定位内容。
 export async function buildIndex({ pdfPath, outFile, apiKey, onProgress }) {
   const pages = await extractPages({
     pdfPath,
     onPage: (done, total) => onProgress?.(`正在解析教材 ${done}/${total} 页…`, done, total),
   });
   const texts = pages.map(p => p.text);
-  const vectors = await embedMany(texts, apiKey,
-    (done, total) => onProgress?.(`正在生成教材向量 ${done}/${total} 页…`, done, total));
+  let vectors = [];
+  if (apiKey) {
+    vectors = await embedMany(texts, apiKey,
+      (done, total) => onProgress?.(`正在生成教材向量 ${done}/${total} 页…`, done, total));
+  } else {
+    onProgress?.('未配置 ChatECNU，索引使用关键词匹配（不影响定位页码）。', pages.length, pages.length);
+  }
   await mkdir(resolve(outFile, '..'), { recursive: true, mode: 0o700 });
   await writeFile(outFile, JSON.stringify({
-    model: EMBED_MODEL, dim: EMBED_DIM, builtAt: new Date().toISOString(),
-    pages: pages.map((p, i) => ({ page: p.page, label: p.label, text: p.text, textless: !p.text.trim(), vector: vectors[i] })),
+    model: apiKey ? EMBED_MODEL : 'keyword', dim: apiKey ? EMBED_DIM : 0, builtAt: new Date().toISOString(),
+    pages: pages.map((p, i) => ({ page: p.page, label: p.label, text: p.text, textless: !p.text.trim(), vector: vectors[i] ?? null })),
   }), 'utf8');
   return pages.length;
 }

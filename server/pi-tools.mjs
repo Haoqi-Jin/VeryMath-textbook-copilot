@@ -157,14 +157,9 @@ export function createPiTools(context) {
       let apiKey;
       try { apiKey = await defaultKey(); } catch (error) { apiKey = null; }
       try {
-        // 需要重建或索引缺失时懒构建
+        // 需要重建或索引缺失时懒构建。没有 ChatECNU key 也能建关键词索引，
+        // 否则用 OpenAI 等服务商的用户每次检索都会撞上错误提示。
         if (params.rebuild || !await readableFile(indexFile)) {
-          if (!apiKey) {
-            return {
-              content: [{ type: 'text', text: '无法建立语义索引：找不到 ChatECNU API key。请在 VeryMath 设置里配置 custom provider，或设置环境变量 CHATECNU_API_KEY。' }],
-              details: { error: 'missing api key' }, isError: true,
-            };
-          }
           await buildIndex({
             pdfPath: textbookPath, outFile: indexFile, apiKey,
             onProgress: (message) => { console.error(`[rag] ${message}`); },
@@ -179,7 +174,11 @@ export function createPiTools(context) {
         }
         const blocks = result.hits.map((hit, i) =>
           `——位于第 ${hit.page} 页${hit.label ? `（印刷页 ${hit.label}）` : ''}——\n${hit.text.replace(/\s+/g, ' ').trim().slice(0, 900)}`);
-        const text = `按「${params.query}」在本教材中检索到以下相关页面正文（可直接据此作答，不必再读页）：\n\n${blocks.join('\n\n')}`;
+        // 关键词模式要说明，否则模型会以为命中的就是"语义最相关"的页。
+        const modeNote = result.kind === 'keyword'
+          ? '\n\n（当前为关键词匹配模式：未配置 ChatECNU 向量服务，按文字包含度排序；命中不准时改用目录定位页码。）'
+          : '';
+        const text = `按「${params.query}」在本教材中检索到以下相关页面正文（可直接据此作答，不必再读页）：\n\n${blocks.join('\n\n')}${modeNote}`;
         return {
           content: [{ type: 'text', text }],
           details: { kind: result.kind, pages: result.hits.map(h => h.page) },
