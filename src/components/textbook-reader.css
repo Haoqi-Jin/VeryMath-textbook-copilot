@@ -332,3 +332,106 @@
     padding-inline: 12px;
   }
 }
+/* 截页面板：锚在相机按钮下方，窄屏也不遮挡页码控制。 */
+.reader-capture {
+   position: relative;
+   display: inline-flex
+}
+
+.capture-panel {
+   position: absolute;
+   top: calc(100% + 8px);
+   left: 50%;
+   transform: translateX(-50%);
+   z-index: 40;
+   width: 248px;
+   padding: 10px 12px 9px;
+   border: 1px solid var(--border);
+   border-radius: 10px;
+   background: var(--surface);
+   box-shadow: 0 10px 26px rgb(0 0 0 / 14%);
+   text-align: left
+}
+
+.capture-title {
+   margin: 0 0 8px;
+   font-size: 12px;
+   font-weight: 600;
+   color: var(--text)
+}
+
+.capture-quick {
+   display: grid;
+   gap: 4px;
+   margin-bottom: 9px
+}
+
+.capture-quick button {
+   padding: 5px 8px;
+   border: 1px solid var(--border);
+   border-radius: 7px;
+   background: var(--surface-muted);
+   color: var(--text-secondary);
+   font-size: 12px;
+   text-align: left;
+   cursor: pointer
+}
+
+.capture-quick button:hover:not(:disabled) {
+   border-color: var(--accent-border);
+   color: var(--text)
+}
+
+.capture-quick button:disabled {
+   opacity: .45;
+   cursor: not-allowed
+}
+
+.capture-range {
+   display: flex;
+   align-items: center;
+   gap: 5px;
+   padding-top: 8px;
+   border-top: 1px solid var(--surface-muted)
+}
+
+.capture-range label {
+   display: flex;
+   align-items: center;
+   gap: 3px;
+   font-size: 11px;
+   color: var(--muted)
+}
+
+.capture-range input {
+   width: 48px;
+   padding: 3px 5px;
+   border: 1px solid var(--border);
+   border-radius: 6px;
+   background: var(--surface);
+   color: var(--text);
+   font-size: 12px
+}
+
+.capture-confirm {
+   margin-left: auto;
+   padding: 4px 10px;
+   border: 0;
+   border-radius: 6px;
+   background: var(--accent);
+   color: #fff;
+   font-size: 12px;
+   cursor: pointer
+}
+
+.capture-confirm:disabled {
+   opacity: .5;
+   cursor: not-allowed
+}
+
+.capture-note {
+   margin: 8px 0 0;
+   font-size: 10px;
+   line-height: 1.5;
+   color: var(--muted)
+}

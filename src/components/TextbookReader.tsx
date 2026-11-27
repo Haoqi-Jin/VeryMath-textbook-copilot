@@ -12,6 +12,9 @@ import './textbook-reader.css';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
+// 单轮最多 3 张图片由请求协议限制，这里保持一致，避免选了却传不上去。
+const CAPTURE_PAGE_LIMIT = 3;
+
 interface TextbookReaderProps {
   book: Book;
   page: number;
@@ -84,6 +87,12 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
   const [textNote, setTextNote] = useState('');
   const [pageErrors, setPageErrors] = useState<Record<number, string>>({});
   const [retry, setRetry] = useState(0);
+  // 截页面板：默认只截当前页，也可以一次取相邻页或自定义范围。
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [capturing, setCapturing] = useState(false);
+  const [captureFrom, setCaptureFrom] = useState(String(page));
+  const [captureTo, setCaptureTo] = useState(String(page));
+  const captureMenu = useRef<HTMLDivElement>(null);
   const pdf = documentState?.url === book.url ? documentState.pdf : null;
   const totalPages = pdf?.numPages ?? book.totalPages;
   const currentPage = Math.max(1, Math.min(page, totalPages ?? page));
@@ -284,13 +293,57 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
     }
   }
 
-  function captureCurrentPage() {
-    const canvas = pagesRef.current?.querySelector<HTMLCanvasElement>(`.page[data-page-number="${currentPage}"] canvas`);
-    if (!canvas) { setTextNote('当前页尚未渲染完成，请稍后再试。'); return; }
-    canvas.toBlob(blob => {
-      if (blob) onCapturePage(blob);
-      else setTextNote('当前页截图失败，请稍后再试。');
-    }, 'image/jpeg', 0.9);
+  useEffect(() => {
+    if (!captureOpen) return;
+    const onPointerDown = (event: PointerEvent) => { if (!captureMenu.current?.contains(event.target as Node)) setCaptureOpen(false); };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setCaptureOpen(false); };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown); };
+  }, [captureOpen]);
+
+  // 已渲染的页直接复用画布；未渲染的页（视口外）按需离屏渲染一次。
+  // PDF.js 会回收远处页的 canvas，所以不能假设目标页一定存在于 DOM 中。
+  async function pageToBlob(pageNumber: number): Promise<Blob | null> {
+    const existing = pagesRef.current?.querySelector<HTMLCanvasElement>(`.page[data-page-number="${pageNumber}"] canvas`);
+    if (existing && existing.width > 0) {
+      return await new Promise<Blob | null>(resolve => existing.toBlob(resolve, 'image/jpeg', 0.9));
+    }
+    if (!pdf) return null;
+    const page = await pdf.getPage(pageNumber);
+    // 目标长边约 1600px：后续还会压缩，这里不必渲染到 3 倍。
+    const base = page.getViewport({ scale: 1 });
+    const scale = Math.min(2.5, Math.max(1.2, 1600 / Math.max(base.width, base.height)));
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    await page.render({ canvasContext: context, viewport, canvas }).promise;
+    return await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+  }
+
+  async function capturePages(start: number, end: number) {
+    const from = Math.max(1, Math.min(start, end));
+    const to = Math.min(totalPages ?? end, Math.max(start, end));
+    if (to - from + 1 > CAPTURE_PAGE_LIMIT) { setTextNote(`一次最多截取 ${CAPTURE_PAGE_LIMIT} 页。`); return; }
+    setCapturing(true);
+    setCaptureOpen(false);
+    try {
+      let added = 0;
+      for (let number = from; number <= to; number++) {
+        const blob = await pageToBlob(number);
+        if (!blob) { setTextNote(`第 ${number} 页渲染失败，请稍后再试。`); continue; }
+        onCapturePage(blob);
+        added++;
+      }
+      if (added) setTextNote(`已添加第 ${from}${to === from ? '' : `–${to}`} 页共 ${added} 张图片。`);
+    } catch {
+      setTextNote('截取页面失败，请稍后再试。');
+    } finally {
+      setCapturing(false);
+    }
   }
 
   const toolbar = (
@@ -310,9 +363,26 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
         <button type="button" className={`reader-icon-button${bookmarked ? ' is-marked' : ''}`} aria-label={bookmarked ? '移除本页书签' : '收藏本页'} title={bookmarked ? '移除本页书签' : '收藏本页'} onClick={onToggleBookmark} disabled={!viewerReady}>
           <Bookmark size={16} fill={bookmarked ? 'currentColor' : 'none'} />
         </button>
-        <button type="button" className="reader-icon-button" aria-label="把当前页添加为图片" title="把当前 PDF 页作为图片添加到提问" onClick={captureCurrentPage} disabled={!viewerReady}>
-          <Camera size={16} />
-        </button>
+        <div className="reader-capture" ref={captureMenu}>
+          <button type="button" className={`reader-icon-button${captureOpen ? ' is-marked' : ''}`} aria-label="截取教材页为图片" aria-haspopup="dialog" aria-expanded={captureOpen} title="把教材页截成图片加入提问（Ctrl+V 也可粘贴）" onClick={() => { setCaptureFrom(String(currentPage)); setCaptureTo(String(currentPage)); setCaptureOpen(open => !open); }} disabled={!viewerReady || capturing}>
+            <Camera size={16} />
+          </button>
+          {captureOpen && <div className="capture-panel" role="dialog" aria-label="截取教材页">
+            <p className="capture-title">截取 PDF 页作为图片</p>
+            <div className="capture-quick">
+              <button type="button" onClick={() => void capturePages(currentPage, currentPage)}>仅第 {currentPage} 页</button>
+              <button type="button" onClick={() => void capturePages(currentPage, Math.min(totalPages ?? currentPage, currentPage + 1))} disabled={currentPage >= (totalPages ?? currentPage)}>第 {currentPage}–{Math.min(totalPages ?? currentPage, currentPage + 1)} 页</button>
+              <button type="button" onClick={() => void capturePages(Math.max(1, currentPage - 1), Math.min(totalPages ?? currentPage, currentPage + 1))}>前后各一页</button>
+            </div>
+            <div className="capture-range">
+              <label>起<input type="number" inputMode="numeric" min="1" max={totalPages} value={captureFrom} onChange={event => setCaptureFrom(event.target.value)} aria-label="截取起始页" /></label>
+              <span>—</span>
+              <label>止<input type="number" inputMode="numeric" min="1" max={totalPages} value={captureTo} onChange={event => setCaptureTo(event.target.value)} aria-label="截取结束页" /></label>
+              <button type="button" className="capture-confirm" onClick={() => void capturePages(Number(captureFrom), Number(captureTo))} disabled={!Number(captureFrom) || !Number(captureTo)}>截取</button>
+            </div>
+            <p className="capture-note">单轮最多 {CAPTURE_PAGE_LIMIT} 张；未渲染的页会自动补渲染。</p>
+          </div>}
+        </div>
       </div>
       <div className="reader-zoom-controls">
         <button type="button" className="reader-icon-button" aria-label="缩小教材" title="缩小" disabled={!viewerReady || displayScale <= 0.35} onClick={() => setZoom(Math.max(0.35, displayScale - 0.15))}><Minus size={16} /></button>
