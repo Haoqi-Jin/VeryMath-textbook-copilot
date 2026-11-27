@@ -4,8 +4,8 @@
 // 这里回答"文件夹里到底有什么"，包括模型用工具直接写、没登记进 JSON 的文件。
 // 重命名与删除都以文件系统为准，删除是软删除（服务端移到 outputs/.trash）。
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FileText, FileImage, FileVideo, FileCode2, FileIcon, FolderOpen, LoaderCircle, Pencil, RefreshCw, Trash2, X, Check } from 'lucide-react';
-import { deleteOutput, listOutputs, outputDownloadUrl, renameOutput, type OutputFile } from '../lib/storage';
+import { FileText, FileImage, FileVideo, FileCode2, FileIcon, FolderOpen, LoaderCircle, Pencil, RefreshCw, RotateCcw, Trash2, X, Check } from 'lucide-react';
+import { deleteOutput, listOutputs, listTrash, outputDownloadUrl, renameOutput, restoreOutput, type OutputFile, type TrashFile } from '../lib/storage';
 
 const kindMeta: Record<OutputFile['kind'], { label: string; icon: typeof FileText }> = {
   markdown: { label: '笔记', icon: FileText },
@@ -46,12 +46,14 @@ export default function OutputsBrowser({ courseId }: { courseId: string }) {
   const [editing, setEditing] = useState('');
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState('');
+  const [trash, setTrash] = useState<TrashFile[]>([]);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
-      const result = await listOutputs(courseId, signal);
+      const [result, trashResult] = await Promise.all([listOutputs(courseId, signal), listTrash(courseId, signal).catch(() => ({ files: [] }))]);
       setFiles(result.files);
+      setTrash(trashResult.files);
       setError('');
     } catch (err) {
       if (signal?.aborted) return;
@@ -72,6 +74,17 @@ export default function OutputsBrowser({ courseId }: { courseId: string }) {
     () => (filter === 'all' ? files : files.filter(file => file.kind === filter)),
     [files, filter],
   );
+
+  async function restore(file: TrashFile) {
+    setPending(file.trashPath); setError(''); setNote('');
+    try {
+      const result = await restoreOutput(courseId, file.trashPath);
+      setNote(`已恢复到 ${result.path}。`);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '恢复失败。');
+    } finally { setPending(''); }
+  }
 
   async function remove(file: OutputFile) {
     if (!window.confirm(`删除「${file.name}」？文件会移到 outputs/.trash，可以手动找回。`)) return;
@@ -151,5 +164,20 @@ export default function OutputsBrowser({ courseId }: { courseId: string }) {
           </li>;
         })}
       </ul> : <p className="outputs-empty">还没有产物文件。生成的第一份资料会出现在这里。</p>}
+    {trash.length ? <details className="outputs-trash">
+      <summary>最近删除<span>{trash.length} 个文件</span></summary>
+      <ul className="outputs-list">
+        {trash.map(file => <li key={file.trashPath}>
+          <Trash2 size={16} aria-hidden="true"/>
+          <span className="outputs-name">
+            <span>{file.originalPath}</span>
+            <small>{formatSize(file.size)} · 删除于 {file.deletedAt.replace('T', ' ').slice(0, 19)}</small>
+          </span>
+          <button type="button" className="text-button" aria-label={`恢复 ${file.originalPath}`} disabled={pending === file.trashPath} onClick={() => void restore(file)}>
+            {pending === file.trashPath ? <LoaderCircle size={14} className="spin"/> : <RotateCcw size={14}/>}
+          </button>
+        </li>)}
+      </ul>
+    </details> : null}
   </details>;
 }

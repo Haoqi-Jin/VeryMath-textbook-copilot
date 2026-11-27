@@ -135,6 +135,13 @@ pages: 46-52
 - 验收：真实课程 47 个文件全部列出（`.build` 未出现）；重命名往返成功；`../escaped.md` 与 `.build/x.md` 均 400；软删除后原文件消失、副本落在 `.trash/2026-11-27T16-16-25-300Z/notes/probe-delete.md`；UI 显示「产物文件 47 个文件」与 6 个筛选按钮。
 - 已知限制：重命名只改文件，不重写 state.json 里 artifacts 的 url，旧对话卡片会 404；元数据索引留待后续。
 
+### 细化：回收站与恢复（已完成）
+
+- 服务端补 `listTrash` / `restoreOutput`：列出 `outputs/.trash` 下的文件并给出 `originalPath`、`deletedAt`；恢复默认回到原位置，目标已存在时 409 而不是覆盖。
+- 路径校验与主列表同源：`normalizeTrashPath` 只允许相对路径，`inside()` 同时确认源在 `.trash` 内、目标在 outputs 内且不在 `.trash` 里。
+- 前端资料库下方新增「最近删除」折叠区，显示原路径、大小、删除时间，一键 `RotateCcw` 恢复。
+- 验收：回收站列出 `notes/probe-delete.md`（originalPath 正确）；恢复返回原路径且回收站清空；`../../x.md` 400；UI 从「最近删除 1 个文件」点击恢复后提示「已恢复到 notes/trash-ui-probe.md。」且文件重回列表。
+
 ## Phase 5：旁支对话
 
 `/btw` 使用当前轮的选文、页码、教材和必要历史快照发起一次影子请求；回答放入独立折叠卡，不加入主线 `messages/history`。这样旁支能看懂当前上下文，但后续主线不会记住旁支内容。首版不实现旁支持久化、切换和合并；若后续需要回访，再升级为会话 ID + 服务端会话存储。

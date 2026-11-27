@@ -127,6 +127,21 @@ export function outputDownloadUrl(courseId: string, path: string): string {
   return `${coursePath(courseId)}/outputs/${path.split('/').map(encodeURIComponent).join('/')}`;
 }
 
+// 回收站：删除的文件移到 outputs/.trash/<时间戳>/，可从那里恢复。
+export interface TrashFile extends OutputFile {
+  trashPath: string;
+  originalPath: string;
+  deletedAt: string;
+}
+
+export function listTrash(courseId: string, signal?: AbortSignal): Promise<{ files: TrashFile[] }> {
+  return getJson(`${coursePath(courseId)}/outputs/trash`, { signal });
+}
+
+export function restoreOutput(courseId: string, trashPath: string): Promise<{ path: string; from: string }> {
+  return getJson(`${coursePath(courseId)}/outputs/restore`, { method: 'POST', ...jsonBody({ trashPath }) });
+}
+
 export function listConversations(courseId: string): Promise<ConversationInfo[]> {
   return getJson(`${coursePath(courseId)}/conversations`);
 }

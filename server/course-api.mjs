@@ -7,7 +7,7 @@ import {
   updateMindmapNode, listReferences, importReference, updateReference, deleteReference, getReferenceFile,
   startReferenceExtraction, searchReferences,
 } from './course-store.mjs';
-import { listOutputs, deleteOutput, renameOutput } from './output-library.mjs';
+import { listOutputs, deleteOutput, renameOutput, listTrash, restoreOutput } from './output-library.mjs';
 
 function fail(status, message) { throw Object.assign(new Error(message), { status }); }
 function json(res, status, value) {
@@ -150,18 +150,19 @@ export async function handleCourseApi(req, res) {
         }
         return true;
       }
-      const outputsMatch = /^\/api\/courses\/([^/]+)\/outputs\/?$/.exec(path);
+      const outputsMatch = /^\/api\/courses\/([^/]+)\/outputs(\/trash)?\/?$/.exec(path);
       if (outputsMatch) {
         method(req, 'GET');
-        json(res, 200, await listOutputs(decode(outputsMatch[1])));
+        json(res, 200, outputsMatch[2] ? await listTrash(decode(outputsMatch[1])) : await listOutputs(decode(outputsMatch[1])));
         return true;
       }
       // 只在 POST 时拦截：GET outputs/rename 仍可能是一个普通文件名，交给下面的文件下载分支。
-      const outputActionMatch = /^\/api\/courses\/([^/]+)\/outputs\/(delete|rename)$/.exec(path);
+      const outputActionMatch = /^\/api\/courses\/([^/]+)\/outputs\/(delete|rename|restore)$/.exec(path);
       if (outputActionMatch && req.method === 'POST') {
         const id = decode(outputActionMatch[1]);
         const value = await body(req);
         if (outputActionMatch[2] === 'delete') json(res, 200, await deleteOutput(id, value?.path));
+        else if (outputActionMatch[2] === 'restore') json(res, 200, await restoreOutput(id, value?.trashPath, value?.to));
         else json(res, 200, await renameOutput(id, value?.from, value?.to));
         return true;
       }

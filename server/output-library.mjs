@@ -114,6 +114,58 @@ export async function deleteOutput(courseId, relativePath) {
   return { path: relative, trash: `.trash/${stamp}/${relative}` };
 }
 
+// 最近删除：列出 .trash 下的文件。trashPath 是相对 .trash 的路径（含时间戳目录）。
+export async function listTrash(courseId) {
+  const root = await outputsRoot(courseId);
+  const trashRoot = join(root, '.trash');
+  try {
+    await stat(trashRoot);
+  } catch {
+    return { files: [] };
+  }
+  const files = (await walk(trashRoot)).map(file => ({
+    ...file,
+    trashPath: file.path,
+    // 去掉 <时间戳>/ 前缀后就是原本的相对路径，用于提示恢复到哪。
+    originalPath: file.path.split('/').slice(1).join('/'),
+    deletedAt: file.path.split('/')[0],
+  })).sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+  return { files };
+}
+
+function normalizeTrashPath(value) {
+  if (typeof value !== 'string' || !value) fail(400, '要恢复的文件不能为空。');
+  if (value.includes('\\') || value.includes('\0') || isAbsolute(value)) fail(400, '文件路径不正确。');
+  const parts = value.split('/');
+  if (parts.some(part => !part || part === '.' || part === '..')) fail(400, '文件路径不正确。');
+  return parts.join('/');
+}
+
+// 恢复：默认回到删除时的原位置；目标已存在时拒绝，避免静默覆盖用户文件。
+export async function restoreOutput(courseId, trashPath, toPath) {
+  const trashRelative = normalizeTrashPath(trashPath);
+  const original = trashRelative.split('/').slice(1).join('/');
+  if (!original) fail(400, '回收站里没有这个文件。');
+  const targetRelative = toPath ? normalizeRelative(toPath) : normalizeRelative(original);
+  const root = await outputsRoot(courseId);
+  const source = resolve(root, '.trash', trashRelative);
+  const target = resolve(root, targetRelative);
+  const trashRoot = resolve(root, '.trash');
+  if (!inside(trashRoot, source) || !inside(root, target) || inside(trashRoot, target)) fail(400, '文件路径不正确。');
+  let info;
+  try { info = await stat(source); } catch { fail(404, '回收站里没有这个文件。'); }
+  if (!info.isFile()) fail(400, '只能恢复文件。');
+  try {
+    await stat(target);
+    fail(409, '目标位置已经有同名文件，先改名再恢复。');
+  } catch (error) {
+    if (error.status) throw error;
+  }
+  await mkdir(resolve(target, '..'), { recursive: true });
+  await rename(source, target);
+  return { path: targetRelative, from: `.trash/${trashRelative}` };
+}
+
 export async function renameOutput(courseId, fromPath, toPath) {
   const from = normalizeRelative(fromPath);
   const to = normalizeRelative(toPath);
