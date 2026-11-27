@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Eye, EyeOff, LoaderCircle, RefreshCw, Key, Plug } from 'lucide-react';
+import { Check, ChevronDown, Eye, EyeOff, LoaderCircle, RefreshCw, Key, Plus, Plug } from 'lucide-react';
 import { configureProvider, getAgentStatus, listModels, saveAgentConfig, type AgentProvider, type AgentStatus } from '../lib/skill-client';
 
 interface Props {
@@ -23,6 +23,7 @@ export default function AgentConnection({ status, active, busy, onChange }: Prop
   const [models, setModels] = useState<{ id: string; name: string; isDefault: boolean }[]>([]);
   const [showKey, setShowKey] = useState(false);
   const [paths, setPaths] = useState<Record<string, string>>({});
+  const [topicDraft, setTopicDraft] = useState('');
   const [working, setWorking] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -87,6 +88,16 @@ export default function AgentConnection({ status, active, busy, onChange }: Prop
     if (!provider) return;
     const saved = await perform('保存配置', () => configureProvider({ provider, baseUrl, ...(apiKey ? { apiKey } : {}), ...(provider === 'custom' ? { model: modelDraft } : {}) }), '配置已保存。');
     if (saved) { setApiKey(''); setShowKey(false); setBaseUrl(saved.config.baseUrl || ''); setModelDraft(saved.config.model || ''); }
+  }
+
+  // 追加一个专题包：把已有路径和新目录一起提交，由服务端校验 SKILL.md 是否真实存在。
+  async function addTopicPack() {
+    const next = topicDraft.trim();
+    if (!next) return;
+    const existing = (status?.topicPacks || []).map(pack => pack.path);
+    if (existing.includes(next)) { setError('这个专题包已经注册过了。'); return; }
+    const saved = await perform('添加专题包', () => saveAgentConfig({ topicPacks: [...existing, next] }), '专题包已注册。');
+    if (saved) setTopicDraft('');
   }
 
   const step = connected ? 3 : provider ? 2 : 1;
@@ -182,6 +193,27 @@ export default function AgentConnection({ status, active, busy, onChange }: Prop
       <button className="secondary-button" disabled={locked || !status} onClick={() => void perform('保存 Skill', () => saveAgentConfig({ skillPaths: paths }), 'Skill 路径已保存。')}>
         {working === '保存 Skill' ? <LoaderCircle size={15} className="spin"/> : <Check size={15}/>}保存 Skill 路径
       </button>
+    </details>
+
+    <details className="agent-details topic-packs">
+      <summary>外部专题包<span>{status?.topicPacks?.length ? `${status.topicPacks.length} 个已注册` : '未注册'}</span><ChevronDown size={15}/></summary>
+      <p className="topic-pack-hint">专题包是「某个知识领域的讲解规则目录」，需包含 <code>SKILL.md</code>（可带 <code>references/</code> 与 <code>scripts/</code>）。注册后 Agent 会在问题落到该领域时自动读取并遵循，不占用课程工具按钮。</p>
+      {status?.topicPacks?.length ? <ul className="topic-pack-list">
+        {status.topicPacks.map(pack => <li key={pack.path}>
+          <strong>{pack.title}</strong>
+          <small>{pack.description}</small>
+          <em>{pack.path}{pack.references ? ` · ${pack.references} 份参考` : ''}{pack.scripts ? ` · ${pack.scripts} 个脚本` : ''}</em>
+        </li>)}
+      </ul> : null}
+      <label className="agent-field"><span>新增专题包目录<small>填到目录层，不要填 SKILL.md</small></span>
+        <input value={topicDraft} onChange={event => setTopicDraft(event.target.value)} placeholder="D:\你的专题包\ostep-guide" autoComplete="off" spellCheck={false} disabled={locked}/>
+      </label>
+      <div className="topic-pack-actions">
+        <button className="secondary-button" disabled={locked || !status || !topicDraft.trim()} onClick={() => void addTopicPack()}>
+          {working === '添加专题包' ? <LoaderCircle size={15} className="spin"/> : <Plus size={15}/>}添加
+        </button>
+        {status?.topicPacks?.length ? <button className="secondary-button" disabled={locked || !status} onClick={() => void perform('清空专题包', () => saveAgentConfig({ topicPacks: [] }), '已清空外部专题包。')}>清空全部</button> : null}
+      </div>
     </details>
     <p className="agent-footnote">问答、文件处理和 Skill 调用由内置 Agent 执行。API Key 保存在本机，不经过第三方中转。</p>
   </div>;

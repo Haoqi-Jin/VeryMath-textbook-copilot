@@ -2,6 +2,18 @@ import type { SkillEvent, SkillInfo, SkillRequest } from './types';
 
 export type AgentProvider = string;
 
+// 外部专题包：一个带 SKILL.md 的目录，注册后供 Agent 按领域读取。
+export interface TopicPackInfo {
+  id: string;
+  name: string;
+  title: string;
+  description: string;
+  path: string;
+  skillPath: string;
+  references: number;
+  scripts: number;
+}
+
 export interface AgentStatus {
   connected: boolean;
   phase: 'connected' | 'not-configured' | 'disconnected';
@@ -15,6 +27,7 @@ export interface AgentStatus {
     providerConfigs: Record<string, { baseUrl: string; model: string }>; skillPaths: Record<string, string>
   };
   skills: (Omit<SkillInfo, 'available'> & { path: string | null; configured: boolean })[];
+  topicPacks?: TopicPackInfo[];
   busy: boolean;
   latex?: { engine: string; version: string; missing: string[]; preferredMathFonts: boolean; ready: boolean; message: string };
   modelNote: string;
@@ -53,7 +66,7 @@ async function agentAction(action: string, value: unknown = {}, method = 'POST')
   return response.json() as Promise<AgentStatus>;
 }
 
-export const configureProvider = (config: { provider?: string; apiKey?: string; baseUrl?: string; model?: string; skillPaths?: Record<string, string> }) => agentAction('configure', config);
+export const configureProvider = (config: { provider?: string; apiKey?: string; baseUrl?: string; model?: string; skillPaths?: Record<string, string>; topicPacks?: string[] }) => agentAction('configure', config);
 export const saveAgentConfig = configureProvider;
 
 export async function listModels(providerId: string): Promise<{ id: string; name: string; isDefault: boolean }[]> {
