@@ -1437,6 +1437,22 @@ textarea {
    font-size: 11px
 }
 
+/* 本轮任务运行时输入框保持可写：用柔和提示说明"已暂存"，不灰掉也不丢内容。 */
+.composer textarea.is-queued {
+   color: var(--text-primary)
+}
+
+.composer-queue-note {
+   margin: 6px 0 0;
+   padding: 3px 8px;
+   border-left: 2px solid var(--accent-border);
+   border-radius: 0 6px 6px 0;
+   background: var(--surface-muted);
+   color: var(--text-secondary);
+   font-size: 11px;
+   line-height: 1.5
+}
+
 .composer-bottom {
    display: flex;
    align-items: center;

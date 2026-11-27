@@ -48,7 +48,8 @@ export default function CopilotPanel(props: Props) {
   const [imageError, setImageError] = useState('');
   // 课程工具改成输入框内的折叠菜单，默认收起，避免遮挡回答区。
   const [skillsOpen, setSkillsOpen] = useState(false);
-  const [thinkingOpen, setThinkingOpen] = useState(false);
+  // 本轮运行时按回车只暂存内容，用一次提示告诉用户"已经记住了"。
+  const [queuedHint, setQueuedHint] = useState(false);
   // 思考内容按消息折叠，默认收起，需要时展开复盘推理过程。
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
   const input = useRef<HTMLTextAreaElement>(null);
@@ -117,6 +118,18 @@ export default function CopilotPanel(props: Props) {
   }, []);
   useEffect(() => { setPrompt(''); setScope('none'); setRangeStart(String(page)); setRangeEnd(String(page)); setActiveSkill('chat'); setTemplateId(''); setKnowledgeGraphDetail('overview'); setSkillsOpen(false); }, [book.id]);
 
+  // 本轮任务结束后把焦点交还输入框：用户常在生成过程中先把下一句想好，
+  // 结束时直接回车就能发出去，不用再点一次鼠标。
+  const wasBusy = useRef(busy);
+  useEffect(() => {
+    if (wasBusy.current && !busy && input.current) {
+      input.current.focus();
+      const end = input.current.value.length;
+      input.current.setSelectionRange(end, end);
+    }
+    wasBusy.current = busy;
+  }, [busy]);
+
   // 工具菜单是浮层：点击外部或按 Esc 收起，否则会挡住输入框。
   useEffect(() => {
     if (!skillsOpen) return;
@@ -151,10 +164,13 @@ export default function CopilotPanel(props: Props) {
   }
 
   function submit() {
+    // 本轮还在跑：保留已输入的文字并给出提示，不清空也不丢弃。
+    if (busy && prompt.trim()) { setImageError(''); setQueuedHint(true); return; }
     const message = prompt.trim() || (props.images.length ? '请分析我附上的图片。' : '');
     if (!message || busy || scopeError) return;
     props.onSend(activeSkill, message, currentScope, activeSkill === 'knowledge-graph' ? knowledgeGraphDetail : undefined, activeSkill === 'slides' ? templateId || undefined : undefined, currentScope === 'range' ? pageRange : undefined, props.images);
     setPrompt('');
+    setQueuedHint(false);
     setSkillsOpen(false);
   }
 
@@ -223,9 +239,10 @@ export default function CopilotPanel(props: Props) {
         </fieldset>}
         {currentScope === 'selection' && !selectedText && <div className="selection-help"><p>在教材上拖选文字即可引用。连续多页或扫描教材，请用“指定页码”。</p><button className="text-button" onClick={props.onShowTextbook}>去教材选文字</button><button className="text-button" onClick={() => setScope('range')}>改用指定页码</button></div>}
         {currentScope === 'page' && <p className="scope-summary">本轮范围：PDF 第 {page} 页</p>}
-        <textarea ref={input} value={prompt} onChange={event => setPrompt(event.target.value)} onPaste={handlePaste} placeholder={props.images.length ? '关于这些图片，你想了解什么？' : activeSkill === 'chat' ? '关于这本教材，你想了解什么？' : '补充你的要求…'} aria-label="向 Copilot 输入要求" title="可用 Ctrl+V 粘贴图片，或点教材工具栏的相机按钮添加当前页" rows={1} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
+        <textarea ref={input} value={prompt} onChange={event => { setPrompt(event.target.value); if (queuedHint) setQueuedHint(false); }} onPaste={handlePaste} className={busy && prompt.trim() ? 'is-queued' : undefined} placeholder={props.images.length ? '关于这些图片，你想了解什么？' : busy ? '可以先写下一句，本轮结束后按 Enter 发送…' : activeSkill === 'chat' ? '关于这本教材，你想了解什么？' : '补充你的要求…'} aria-label="向 Copilot 输入要求" title="可用 Ctrl+V 粘贴图片，或点教材工具栏的相机按钮添加当前页" rows={1} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
         {props.images.length > 0 && <div className="image-attachments" aria-label="本轮图片附件">{props.images.map((image, index) => <div className="image-attachment" key={image.id}><img src={promptImageUrl(image)} alt={`本轮图片 ${index + 1}`} /><button type="button" className="image-attachment-remove" onClick={() => props.onRemoveImage(image.id)} aria-label={`移除图片 ${index + 1}`} title="移除图片"><X size={12} /></button></div>)}</div>}
         {imageError && <p className="image-attachment-error" role="alert">{imageError}</p>}
+        {queuedHint && busy && <p className="composer-queue-note" role="status">任务进行中，这段内容已暂存；本轮结束后按 Enter 即可发送。</p>}
         <div className="composer-bottom"><div className="composer-options"><div className="skill-dropdown" ref={skillMenu}>
           <button className={`skill-trigger${skillsOpen ? ' open' : ''}`} disabled={busy} aria-haspopup="menu" aria-expanded={skillsOpen} title="切换课程工具" onClick={() => setSkillsOpen(open => !open)}><Sparkles size={12} /><span>{activeTitle}</span><ChevronDown size={12} className={skillsOpen ? 'flip-up' : ''} /></button>
           {skillsOpen && <div className="skill-menu" role="menu" aria-label="课程工具">{tools.map(tool => {
