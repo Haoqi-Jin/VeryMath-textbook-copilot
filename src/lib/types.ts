@@ -1,4 +1,4 @@
-export type SkillId = 'chat' | 'textbook-parse' | 'explain' | 'quiz' | 'mindmap' | 'knowledge-graph' | 'slides' | 'video';
+export type SkillId = 'chat' | 'textbook-parse' | 'explain' | 'quiz' | 'mindmap' | 'knowledge-graph' | 'slides' | 'video' | 'topic-pack-author';
 export type Scope = 'page' | 'section' | 'chapter' | 'selection' | 'range' | 'book' | 'none';
 export type KnowledgeGraphDetail = 'overview' | 'detailed';
 // off 才是真正关闭；其余档位会向模型发送 reasoning_effort。

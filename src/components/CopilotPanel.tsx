@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, LibraryBig, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History } from 'lucide-react';
 import type { Artifact, Book, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, PromptImage, Scope, SkillId, SkillInfo, ThinkingLevel } from '../lib/types';
 import { createPromptImage, PROMPT_IMAGE_LIMIT, promptImageUrl } from '../lib/image-attachments';
 import Markdown from './Markdown';
@@ -18,6 +18,7 @@ const tools = [
   { id: 'knowledge-graph', title: '知识图谱', subtitle: '发现知识间的联系', icon: Network, prompt: '请梳理当前内容中的知识点，以及它们之间的关系。' },
   { id: 'slides', title: '生成课件', subtitle: '把知识变成课件', icon: FileSliders, prompt: '请根据当前内容生成适合课堂讲解的课件。' },
   { id: 'video', title: '讲解视频', subtitle: '跟着讲解学一遍', icon: Video, prompt: '请为当前内容生成讲解视频。' },
+  { id: 'topic-pack-author', title: '专题包制作', subtitle: '把资料做成讲解包', icon: LibraryBig, prompt: '我想把一份资料（书 / 课程 / GitHub 仓库）做成外部专题包，请按 topic-pack-author 的规则产出完整的 SKILL.md 与 references，并告诉我注册路径。' },
   { id: 'chat', title: '自由问答', subtitle: '聊聊你的疑问', icon: MessageCircle, prompt: '' },
 ] as const;
 
@@ -143,7 +144,8 @@ export default function CopilotPanel(props: Props) {
   function pickSkill(id: SkillId, preset: string) {
     setActiveSkill(id);
     setPrompt(preset);
-    if (id !== 'chat') setScope(current => current === 'none' ? 'page' : current);
+    // 专题包制作与当前页无关，不自动把范围改成“当前页”。
+    if (id !== 'chat' && id !== 'topic-pack-author') setScope(current => current === 'none' ? 'page' : current);
     setSkillsOpen(false);
     input.current?.focus();
   }
