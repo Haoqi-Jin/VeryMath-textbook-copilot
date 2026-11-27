@@ -1248,6 +1248,81 @@ textarea {
    background: var(--surface)
 }
 
+/* 旁支对话卡片：固定在输入区上方，关闭按钮即丢弃这次问答。 */
+.btw-card {
+   flex-shrink: 0;
+   margin: 0 13px 6px;
+   padding: 10px 12px;
+   border: 1px solid var(--border-strong);
+   border-left: 3px solid var(--accent-border);
+   border-radius: 9px;
+   background: var(--surface-muted);
+   max-height: 46vh;
+   overflow: auto
+}
+
+.btw-head {
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+   gap: 8px;
+   margin-bottom: 6px
+}
+
+.btw-title {
+   display: inline-flex;
+   align-items: center;
+   gap: 5px;
+   font-size: 11px;
+   font-weight: 600;
+   color: var(--text-secondary)
+}
+
+.btw-title small {
+   font-weight: 400;
+   color: var(--muted)
+}
+
+.btw-question {
+   margin: 0 0 8px;
+   font-size: 12px;
+   color: var(--text);
+   line-height: 1.6
+}
+
+.btw-thinking {
+   margin: 0 0 8px;
+   font-size: 11px;
+   color: var(--text-secondary)
+}
+
+.btw-thinking summary {
+   cursor: pointer;
+   color: var(--muted)
+}
+
+.btw-thinking>div {
+   margin-top: 5px;
+   padding: 7px 9px;
+   border-radius: 6px;
+   background: var(--surface);
+   white-space: pre-wrap;
+   line-height: 1.6
+}
+
+.btw-status {
+   margin: 6px 0 0;
+   display: flex;
+   align-items: center;
+   gap: 5px;
+   font-size: 11px;
+   color: var(--muted)
+}
+
+.btw-status.is-error {
+   color: #b3261e
+}
+
 .composer {
    border: 1px solid var(--border-strong);
    border-radius: 9px;

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, LibraryBig, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, LibraryBig, LoaderCircle, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History } from 'lucide-react';
 import type { Artifact, Book, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, PromptImage, Scope, SkillId, SkillInfo, ThinkingLevel } from '../lib/types';
+import type { BtwAnswer } from '../App';
 import { createPromptImage, PROMPT_IMAGE_LIMIT, promptImageUrl } from '../lib/image-attachments';
 import Markdown from './Markdown';
 import './slide-template-picker.css';
@@ -28,6 +29,10 @@ interface Props {
   contextArtifact?: Artifact; onClearArtifact: () => void;
   skills: SkillInfo[]; messages: Message[]; busy: boolean; running: boolean; images: PromptImage[]; onAddImage: (image: PromptImage) => void; onRemoveImage: (id: string) => void; onSend: (id: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: KnowledgeGraphDetail, templateId?: string, pageRange?: PageRange, images?: PromptImage[]) => void;
   thinkingLevel: ThinkingLevel; onThinkingLevel: (next: ThinkingLevel) => void;
+  // 旁支对话（/btw）：回答只在内存里，不写主线 messages。
+  btw?: BtwAnswer | null; btwBusy?: boolean;
+  onBtw?: (prompt: string, scope: Scope, pageRange?: PageRange, images?: PromptImage[]) => void;
+  onCloseBtw?: () => void;
   onStop: () => void; onReset: () => void; onHistory: () => void; onArtifact: (artifact: Artifact) => void; onSettings: () => void;
   scale: number; onScale: (next: number) => void;
 }
@@ -170,6 +175,19 @@ export default function CopilotPanel(props: Props) {
     if (busy && prompt.trim()) { setImageError(''); setQueuedHint(true); return; }
     const message = prompt.trim() || (props.images.length ? '请分析我附上的图片。' : '');
     if (!message || busy || scopeError) return;
+    // /btw 旁支：用同样的上下文问一句，回答单独成卡，不进主线对话。
+    const btwMatch = /^\/btw(?:\s+([\s\S]*))?$/.exec(message);
+    if (btwMatch) {
+      const question = (btwMatch[1] || '').trim();
+      if (!question) { setImageError('在 /btw 后面写上想问的问题。'); return; }
+      if (!props.onBtw) return;
+      props.onBtw(question, currentScope, currentScope === 'range' ? pageRange : undefined, props.images);
+      setPrompt('');
+      setImageError('');
+      setQueuedHint(false);
+      setSkillsOpen(false);
+      return;
+    }
     props.onSend(activeSkill, message, currentScope, activeSkill === 'knowledge-graph' ? knowledgeGraphDetail : undefined, activeSkill === 'slides' ? templateId || undefined : undefined, currentScope === 'range' ? pageRange : undefined, props.images);
     setPrompt('');
     setQueuedHint(false);
@@ -218,6 +236,21 @@ export default function CopilotPanel(props: Props) {
       {showScrollToBottom && <button className="copilot-scroll-to-bottom" onClick={scrollConversationToBottom} aria-label="回到底部" title="回到底部"><ArrowDown size={15} />回到底部</button>}
     </div>
 
+    {props.btw && <section className="btw-card" aria-label="旁支对话">
+      <header className="btw-head">
+        <span className="btw-title"><CornerDownLeft size={13} />旁支对话<small>不进入主线对话，关闭即消失</small></span>
+        <button type="button" className="text-button" aria-label="关闭旁支对话" onClick={props.onCloseBtw}><X size={14} /></button>
+      </header>
+      <p className="btw-question">{props.btw.prompt}</p>
+      {props.btw.thinking ? <details className="btw-thinking">
+        <summary>思考过程（{props.btw.thinking.length} 字）</summary>
+        <div>{props.btw.thinking}</div>
+      </details> : null}
+      {props.btw.content && <Markdown book={book}>{props.btw.content}</Markdown>}
+      {props.btw.status === 'running' && <p className="btw-status"><LoaderCircle size={13} className="spin" />{props.btw.progress || '正在回答…'}</p>}
+      {props.btw.status === 'error' && <p className="btw-status is-error"><AlertCircle size={13} />{props.btw.progress || '旁支对话失败。'}</p>}
+    </section>}
+
     <div className="composer-area">
       {props.references.length > 0 && <div className="composer-references" aria-label="本轮参考的教材与资料">
         <span title={book.title}>教材</span>
@@ -241,7 +274,7 @@ export default function CopilotPanel(props: Props) {
         </fieldset>}
         {currentScope === 'selection' && !selectedText && <div className="selection-help"><p>在教材上拖选文字即可引用。连续多页或扫描教材，请用“指定页码”。</p><button className="text-button" onClick={props.onShowTextbook}>去教材选文字</button><button className="text-button" onClick={() => setScope('range')}>改用指定页码</button></div>}
         {currentScope === 'page' && <p className="scope-summary">本轮范围：PDF 第 {page} 页</p>}
-        <textarea ref={input} value={prompt} onChange={event => { setPrompt(event.target.value); if (queuedHint) setQueuedHint(false); }} onPaste={handlePaste} className={busy && prompt.trim() ? 'is-queued' : undefined} placeholder={props.images.length ? '关于这些图片，你想了解什么？' : busy ? '可以先写下一句，本轮结束后按 Enter 发送…' : activeSkill === 'chat' ? '关于这本教材，你想了解什么？' : '补充你的要求…'} aria-label="向 Copilot 输入要求" title="可用 Ctrl+V 粘贴图片，或点教材工具栏的相机按钮添加当前页" rows={1} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
+        <textarea ref={input} value={prompt} onChange={event => { setPrompt(event.target.value); if (queuedHint) setQueuedHint(false); }} onPaste={handlePaste} className={busy && prompt.trim() ? 'is-queued' : undefined} placeholder={props.images.length ? '关于这些图片，你想了解什么？' : busy ? '可以先写下一句，本轮结束后按 Enter 发送…' : activeSkill === 'chat' ? '关于这本教材，你想了解什么？' : '补充你的要求…'} aria-label="向 Copilot 输入要求" title="可用 Ctrl+V 粘贴图片，或点教材工具栏的相机按钮添加当前页；输入 /btw 提问会开一次不进主线的旁支对话" rows={1} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
         {props.images.length > 0 && <div className="image-attachments" aria-label="本轮图片附件">{props.images.map((image, index) => <div className="image-attachment" key={image.id}><img src={promptImageUrl(image)} alt={`本轮图片 ${index + 1}`} /><button type="button" className="image-attachment-remove" onClick={() => props.onRemoveImage(image.id)} aria-label={`移除图片 ${index + 1}`} title="移除图片"><X size={12} /></button></div>)}</div>}
         {imageError && <p className="image-attachment-error" role="alert">{imageError}</p>}
         {queuedHint && busy && <p className="composer-queue-note" role="status">任务进行中，这段内容已暂存；本轮结束后按 Enter 即可发送。</p>}

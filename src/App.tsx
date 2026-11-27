@@ -19,6 +19,14 @@ import { DEFAULT_THEME, isThemeId } from './lib/theme';
 import { createPromptImage, PROMPT_IMAGE_LIMIT, PROMPT_IMAGE_TOTAL_LIMIT } from './lib/image-attachments';
 
 type ReaderSection = 'materials' | 'mindmaps' | 'knowledge-graphs' | 'quizzes' | 'slides';
+// 旁支回答：只存在于内存里，刷新即消失，不进入 messages 与历史。
+export interface BtwAnswer {
+  prompt: string;
+  content: string;
+  thinking: string;
+  status: 'running' | 'done' | 'error';
+  progress?: string;
+}
 // 独立成标签的类型不再进入「学习资料」总览。
 const sectionKinds = { mindmaps: 'mindmap', 'knowledge-graphs': 'knowledge-graph', quizzes: 'quiz', slides: 'slides' } as const;
 type SectionKind = typeof sectionKinds[keyof typeof sectionKinds];
@@ -56,6 +64,10 @@ export default function App() {
   const [referenceQuestionId, setReferenceQuestionId] = useState(0);
   const [selectedText, setSelectedText] = useState('');
   const [promptImages, setPromptImages] = useState<PromptImage[]>([]);
+  // 旁支对话（/btw）：回答只活在这个 state 里，绝不写回 messages，因此刷新或切换对话就消失。
+  const [btw, setBtw] = useState<BtwAnswer | null>(null);
+  const [btwBusy, setBtwBusy] = useState(false);
+  const btwController = useRef<AbortController | null>(null);
   const promptImagesRef = useRef<PromptImage[]>([]);
   promptImagesRef.current = promptImages;
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>('off');
@@ -280,6 +292,59 @@ export default function App() {
     } finally { if (controller.current === abort) { controller.current = null; setBusy(false); } }
   }
 
+  // 旁支对话：用当前页码/选文/主线历史快照发一次请求，结果只留在 btw state 里。
+  // 不写 messages、不写 artifacts 列表、不保存对话文件，所以主线的下一轮看不到它。
+  async function runBtw(prompt: string, scope: Scope, pageRange?: PageRange, images: PromptImage[] = []) {
+    if (!book || btwBusy || busy || workspace.switching) return;
+    if (scope === 'range') {
+      const error = pageRangeError(pageRange, book.totalPages);
+      if (error) { setToast(error); return; }
+    }
+    if (scope === 'selection' && !selectedText.trim()) { setToast('请先在教材上拖选文字，或改用指定页码。'); return; }
+    const requestPage = scope === 'none' ? 1 : scope === 'range' ? pageRange!.start : selectionPages?.start ?? page;
+    const readingScope = getReadingScope(book.chapters, requestPage);
+    const requestChapter = scope === 'none' ? undefined : scope === 'section' ? readingScope.section
+      : scope === 'chapter' ? readingScope.chapter
+        : book.chapters.filter(item => item.page <= requestPage).at(-1);
+    const abort = new AbortController();
+    btwController.current = abort;
+    setBtwBusy(true);
+    setBtw({ prompt, content: '', thinking: '', status: 'running', progress: '旁支对话已发送…' });
+    // 历史是只读快照：让旁支看懂上下文，但旁支的问答不会回流到主线。
+    const snapshot = messages.filter(message => message.status !== 'error' && message.status !== 'stopped')
+      .map(({ role, content }) => ({ role, content }));
+    try {
+      await runSkill({
+        skillId: 'chat', referenceIds: [],
+        book: { id: book.id, title: book.title, filename: book.filename, totalPages: book.totalPages, local: book.local },
+        chapter: requestChapter, page: requestPage, scope,
+        ...(scope === 'range' ? { pageRange } : {}),
+        selectedText: scope === 'selection' ? selectedText : '',
+        pageText: scope !== 'none' && requestPage === page ? pageText : '',
+        prompt, thinkingLevel, history: snapshot,
+        ...(images.length ? { images: images.map(({ mimeType, data }) => ({ mimeType, data })) } : {}),
+      }, event => {
+        if (abort.signal.aborted || btwController.current !== abort) return;
+        setBtw(current => {
+          if (!current) return current;
+          if (event.type === 'progress') return { ...current, progress: event.message };
+          if (event.type === 'text') return { ...current, content: current.content + event.content, progress: undefined };
+          if (event.type === 'thinking') return { ...current, thinking: current.thinking + event.content };
+          if (event.type === 'done') return { ...current, status: 'done', progress: undefined };
+          if (event.type === 'error') return { ...current, status: 'error', progress: event.message };
+          // artifact 事件在旁支里同样被忽略：旁支不产出主线资料。
+          return current;
+        });
+      }, abort.signal);
+    } catch (error) {
+      if (!abort.signal.aborted && btwController.current === abort) {
+        setBtw(current => current ? { ...current, status: 'error', progress: error instanceof Error ? error.message : '旁支对话暂时无法连接。' } : current);
+      }
+    } finally {
+      if (btwController.current === abort) { btwController.current = null; setBtwBusy(false); }
+    }
+  }
+
   async function importBook(file?: File) {
     if (!file || importing || busy || workspace.switching || conversationChanging.current) return;
     if (!file.name.toLowerCase().endsWith('.pdf')) { setToast('请选择 PDF 格式的教材。'); return; }
@@ -379,7 +444,7 @@ export default function App() {
         </> : <div className="boot-state">{bootError ? <><BookOpen size={36} /><h2>先打开一本教材</h2><p>{bootError}</p><button className="primary-button" onClick={() => fileInput.current?.click()}><Upload size={16} />导入 PDF</button></> : <><LoaderCircle className="spin" size={28} /><p>正在准备你的课程空间…</p></>}</div>}
       </main>
 
-      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || workspace.switching || moving} running={agentBusy} images={promptImages} onAddImage={addPromptImage} onRemoveImage={removePromptImage} thinkingLevel={thinkingLevel} onThinkingLevel={setThinkingLevel} onSend={(id, prompt, scope, detail, template, range, images) => void sendSkill(id, prompt, scope, detail, template, undefined, range, images)} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onSettings={() => setShowSettings(true)} />}
+      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || workspace.switching || moving} running={agentBusy} images={promptImages} onAddImage={addPromptImage} onRemoveImage={removePromptImage} thinkingLevel={thinkingLevel} onThinkingLevel={setThinkingLevel} btw={btw} btwBusy={btwBusy} onBtw={(prompt, scope, range, images) => void runBtw(prompt, scope, range, images)} onCloseBtw={() => { btwController.current?.abort(); btwController.current = null; setBtwBusy(false); setBtw(null); }} onSend={(id, prompt, scope, detail, template, range, images) => void sendSkill(id, prompt, scope, detail, template, undefined, range, images)} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onSettings={() => setShowSettings(true)} />}
     </div>
 
     <dialog className="settings-dialog" ref={settingsDialog} onCancel={() => setShowSettings(false)} onClick={event => { if (event.target === event.currentTarget) setShowSettings(false); }}>
