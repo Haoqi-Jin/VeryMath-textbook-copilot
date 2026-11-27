@@ -188,11 +188,7 @@
 }
 
 .reader-pages .textLayer ::selection {
-  background: rgb(164 31 53 / 20%);
-}
-
-.reader-pages .textLayer br::selection {
-  background: transparent;
+  background: color-mix(in srgb, var(--selection) 65%, transparent);
 }
 
 .reader-status {

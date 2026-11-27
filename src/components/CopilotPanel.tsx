@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUp, BookOpen, Check, ChevronDown, ClipboardList, CornerDownLeft, FileSliders, FileText, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, AlertCircle, History } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ClipboardList, CornerDownLeft, FileSliders, FileText, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, AlertCircle, History } from 'lucide-react';
 import type { Artifact, Book, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, Scope, SkillId, SkillInfo } from '../lib/types';
 import Markdown from './Markdown';
 import './slide-template-picker.css';
@@ -46,6 +46,8 @@ export default function CopilotPanel(props: Props) {
   const [skillsOpen, setSkillsOpen] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const skillMenu = useRef<HTMLDivElement>(null);
   // 宽屏时头部并进顶栏，与教材工具栏同排；窄屏回退到面板内。
   const headerSlot = useHeaderSlot('header-copilot-slot');
@@ -68,8 +70,25 @@ export default function CopilotPanel(props: Props) {
   useEffect(() => { if (selectedText) setScope('selection'); else setScope(current => current === 'selection' ? 'none' : current); }, [selectedText]);
   useEffect(() => {
     const container = conversation.current;
-    if (container?.clientHeight) container.scrollTo({ top: messages.length ? container.scrollHeight : 0, behavior: 'instant' });
+    if (container?.clientHeight && stickToBottom.current) {
+      container.scrollTo({ top: messages.length ? container.scrollHeight : 0, behavior: 'instant' });
+      setShowScrollToBottom(false);
+    }
   }, [messages]);
+  function updateConversationScrollState() {
+    const container = conversation.current;
+    if (!container) return;
+    const atBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+    stickToBottom.current = atBottom;
+    setShowScrollToBottom(!atBottom);
+  }
+  function scrollConversationToBottom() {
+    const container = conversation.current;
+    if (!container) return;
+    stickToBottom.current = true;
+    setShowScrollToBottom(false);
+    container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+  }
   // 输入框随内容增高（单行起步，最高 150px），内容清空后自动收回，避免固定占位挤压回答区。
   useLayoutEffect(() => {
     const element = input.current;
@@ -83,7 +102,7 @@ export default function CopilotPanel(props: Props) {
     let wasVisible = container.clientHeight > 0;
     const observer = new ResizeObserver(() => {
       const isVisible = container.clientHeight > 0;
-      if (isVisible && !wasVisible) container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+      if (isVisible && !wasVisible && stickToBottom.current) container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
       wasVisible = isVisible;
     });
     observer.observe(container);
@@ -127,24 +146,27 @@ export default function CopilotPanel(props: Props) {
   return <aside className="copilot-panel" aria-label="课程 Copilot" id="course-copilot" style={{ '--cp-scale': props.scale } as CSSProperties}>
     {compactHeader ? createPortal(header, headerSlot!) : header}
 
-    <div className="copilot-scroll" ref={conversation}>
-      {messages.length === 0 ? <div className="copilot-welcome">
-        <span className="welcome-spark"><Sparkles size={24} strokeWidth={1.5} /></span>
-        <h2>带着问题，读懂这一页</h2>
-        <p>在输入框左下角切换学习工具，或选中教材中的内容，<br />把你的疑问留在这里。</p>
-        <div className="starter-prompts">
-          <button onClick={() => { setActiveSkill('explain'); setPrompt('这部分内容的核心思想是什么？请用一个直观的例子解释。'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>这部分的核心思想是什么？<ArrowUpRight size={15} /></button>
-          <button onClick={() => { setActiveSkill('chat'); setPrompt('学习当前内容前，需要先掌握哪些知识？'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>我需要先掌握哪些知识？<ArrowUpRight size={15} /></button>
-        </div>
-      </div> : <div className="messages" aria-live="polite">{messages.map(message => <article key={message.id} className={`message message-${message.role}`}>
-        {message.role === 'assistant' && <div className="message-name"><Sparkles size={14} /> Copilot</div>}
-        {message.references?.length ? <div className="message-references">{message.references.map(reference => <a key={reference.id} href={reference.url} target="_blank" rel="noreferrer"><FileText size={12} />{reference.title}</a>)}</div> : null}
-        {message.content && <Markdown book={book}>{message.content}</Markdown>}
-        {message.status === 'running' && <TaskProgress message={message} />}
-        {(message.status === 'error' || message.status === 'stopped') && <div className="message-error"><AlertCircle size={15} /><span>{message.progress || '暂时无法完成，请稍后重试。'}</span></div>}
-        {message.artifacts?.map(artifact => <button className="artifact-message" key={artifact.id} onClick={() => props.onArtifact(artifact)}><FileSliders size={18} /><span>{artifact.title}<small>点击在左侧查看</small></span><ArrowUpRight size={16} /></button>)}
-        {message.status === 'done' && !message.content && !message.artifacts?.length && <div className="message-progress"><Check size={14} />已完成</div>}
-      </article>)}</div>}
+    <div className="copilot-conversation">
+      <div className="copilot-scroll" ref={conversation} onScroll={updateConversationScrollState}>
+        {messages.length === 0 ? <div className="copilot-welcome">
+          <span className="welcome-spark"><Sparkles size={24} strokeWidth={1.5} /></span>
+          <h2>带着问题，读懂这一页</h2>
+          <p>在输入框左下角切换学习工具，或选中教材中的内容，<br />把你的疑问留在这里。</p>
+          <div className="starter-prompts">
+            <button onClick={() => { setActiveSkill('explain'); setPrompt('这部分内容的核心思想是什么？请用一个直观的例子解释。'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>这部分的核心思想是什么？<ArrowUpRight size={15} /></button>
+            <button onClick={() => { setActiveSkill('chat'); setPrompt('学习当前内容前，需要先掌握哪些知识？'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>我需要先掌握哪些知识？<ArrowUpRight size={15} /></button>
+          </div>
+        </div> : <div className="messages" aria-live="polite">{messages.map(message => <article key={message.id} className={`message message-${message.role}`}>
+          {message.role === 'assistant' && <div className="message-name"><Sparkles size={14} /> Copilot</div>}
+          {message.references?.length ? <div className="message-references">{message.references.map(reference => <a key={reference.id} href={reference.url} target="_blank" rel="noreferrer"><FileText size={12} />{reference.title}</a>)}</div> : null}
+          {message.content && <Markdown book={book}>{message.content}</Markdown>}
+          {message.status === 'running' && <TaskProgress message={message} />}
+          {(message.status === 'error' || message.status === 'stopped') && <div className="message-error"><AlertCircle size={15} /><span>{message.progress || '暂时无法完成，请稍后重试。'}</span></div>}
+          {message.artifacts?.map(artifact => <button className="artifact-message" key={artifact.id} onClick={() => props.onArtifact(artifact)}><FileSliders size={18} /><span>{artifact.title}<small>点击在左侧查看</small></span><ArrowUpRight size={16} /></button>)}
+          {message.status === 'done' && !message.content && !message.artifacts?.length && <div className="message-progress"><Check size={14} />已完成</div>}
+        </article>)}</div>}
+      </div>
+      {showScrollToBottom && <button className="copilot-scroll-to-bottom" onClick={scrollConversationToBottom} aria-label="回到底部" title="回到底部"><ArrowDown size={15} />回到底部</button>}
     </div>
 
     <div className="composer-area">
