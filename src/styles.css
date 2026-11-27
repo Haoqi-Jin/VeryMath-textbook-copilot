@@ -1298,6 +1298,78 @@ textarea {
    right: 0
 }
 
+/* 思考档位：与工具/范围并排在输入框底部，不额外占用正文高度。 */
+.thinking-picker {
+   flex-shrink: 0;
+   min-width: 0
+}
+
+.thinking-picker>svg:first-child {
+   position: static;
+   right: auto;
+   margin-right: 3px
+}
+
+.thinking-picker select {
+   max-width: 88px;
+   padding-left: 0
+}
+
+.thinking-picker.is-active,
+.thinking-picker.is-active select {
+   color: var(--accent)
+}
+
+.thinking-picker.is-active select {
+   font-weight: 600
+}
+
+/* 思考过程：默认收起，展开后限制高度，避免挤占正文阅读空间。 */
+.message-thinking {
+   margin: 4px 0 6px
+}
+
+.message-thinking-toggle {
+   display: flex;
+   align-items: center;
+   gap: 5px;
+   padding: 3px 7px;
+   border: 1px dashed var(--border);
+   border-radius: 7px;
+   background: none;
+   color: var(--text-secondary);
+   font-size: 12px;
+   cursor: pointer
+}
+
+.message-thinking-toggle:hover {
+   color: var(--text-primary);
+   border-color: var(--accent-border)
+}
+
+.message-thinking-arrow {
+   transition: transform .16s ease
+}
+
+.message-thinking.is-open .message-thinking-arrow {
+   transform: rotate(90deg)
+}
+
+.message-thinking-body {
+   margin-top: 5px;
+   padding: 8px 10px;
+   max-height: 260px;
+   overflow: auto;
+   border-left: 2px solid var(--accent-border);
+   border-radius: 0 8px 8px 0;
+   background: var(--surface-muted);
+   color: var(--text-secondary);
+   font-size: 12px;
+   line-height: 1.62;
+   white-space: pre-wrap;
+   word-break: break-word
+}
+
 .composer textarea {
    display: block;
    width: 100%;

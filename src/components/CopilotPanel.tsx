@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ClipboardList, CornerDownLeft, FileSliders, FileText, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, AlertCircle, History } from 'lucide-react';
-import type { Artifact, Book, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, PromptImage, Scope, SkillId, SkillInfo } from '../lib/types';
+import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History } from 'lucide-react';
+import type { Artifact, Book, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, PromptImage, Scope, SkillId, SkillInfo, ThinkingLevel } from '../lib/types';
 import { createPromptImage, PROMPT_IMAGE_LIMIT, promptImageUrl } from '../lib/image-attachments';
 import Markdown from './Markdown';
 import './slide-template-picker.css';
@@ -26,6 +26,7 @@ interface Props {
   book: Book; page: number; chapter?: Chapter; selectedText: string; onClearSelection: () => void; onShowTextbook: () => void;
   contextArtifact?: Artifact; onClearArtifact: () => void;
   skills: SkillInfo[]; messages: Message[]; busy: boolean; running: boolean; images: PromptImage[]; onAddImage: (image: PromptImage) => void; onRemoveImage: (id: string) => void; onSend: (id: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: KnowledgeGraphDetail, templateId?: string, pageRange?: PageRange, images?: PromptImage[]) => void;
+  thinkingLevel: ThinkingLevel; onThinkingLevel: (next: ThinkingLevel) => void;
   onStop: () => void; onReset: () => void; onHistory: () => void; onArtifact: (artifact: Artifact) => void; onSettings: () => void;
   scale: number; onScale: (next: number) => void;
 }
@@ -35,6 +36,7 @@ const SCALES = [0.85, 1, 1.15, 1.3, 1.45];
 
 export default function CopilotPanel(props: Props) {
   const { book, page, chapter, selectedText, contextArtifact, skills, messages, busy } = props;
+  const { thinkingLevel, onThinkingLevel: setThinkingLevel } = props;
   const [activeSkill, setActiveSkill] = useState<SkillId>('chat');
   const [prompt, setPrompt] = useState('');
   const [scope, setScope] = useState<Scope>('none');
@@ -46,6 +48,9 @@ export default function CopilotPanel(props: Props) {
   const [imageError, setImageError] = useState('');
   // 课程工具改成输入框内的折叠菜单，默认收起，避免遮挡回答区。
   const [skillsOpen, setSkillsOpen] = useState(false);
+  const [thinkingOpen, setThinkingOpen] = useState(false);
+  // 思考内容按消息折叠，默认收起，需要时展开复盘推理过程。
+  const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
   const input = useRef<HTMLTextAreaElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
@@ -177,6 +182,14 @@ export default function CopilotPanel(props: Props) {
         </div> : <div className="messages" aria-live="polite">{messages.map(message => <article key={message.id} className={`message message-${message.role}`}>
           {message.role === 'assistant' && <div className="message-name"><Sparkles size={14} /> Copilot</div>}
           {message.references?.length ? <div className="message-references">{message.references.map(reference => <a key={reference.id} href={reference.url} target="_blank" rel="noreferrer"><FileText size={12} />{reference.title}</a>)}</div> : null}
+          {message.thinking ? <div className={`message-thinking${expandedThinking[message.id] ? ' is-open' : ''}`}>
+            <button type="button" className="message-thinking-toggle" aria-expanded={Boolean(expandedThinking[message.id])} onClick={() => setExpandedThinking(current => ({ ...current, [message.id]: !current[message.id] }))}>
+              <ChevronRight size={13} className="message-thinking-arrow" />
+              <Brain size={13} />
+              <span>{message.status === 'running' && !message.content ? '正在思考…' : `思考过程（${message.thinking.length} 字）`}</span>
+            </button>
+            {expandedThinking[message.id] && <div className="message-thinking-body">{message.thinking}</div>}
+          </div> : null}
           {message.content && <Markdown book={book}>{message.content}</Markdown>}
           {message.status === 'running' && <TaskProgress message={message} />}
           {(message.status === 'error' || message.status === 'stopped') && <div className="message-error"><AlertCircle size={15} /><span>{message.progress || '暂时无法完成，请稍后重试。'}</span></div>}
@@ -223,7 +236,7 @@ export default function CopilotPanel(props: Props) {
               {activeSkill === tool.id && <Check size={13} className="skill-menu-check" />}
             </button>;
           })}</div>}
-        </div><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => setScopeOpen(!scopeOpen)}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button> : <button className="send-button" onClick={submit} disabled={busy || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
+        </div><label className={`scope-picker thinking-picker${thinkingLevel === 'off' ? '' : ' is-active'}`} title="思考模式让模型先推理再作答，回答更稳但更慢；思考内容可在回答上方展开查看。"><Brain size={12} /><select aria-label="思考模式" value={thinkingLevel} disabled={busy} onChange={event => setThinkingLevel(event.target.value as ThinkingLevel)}><option value="off">不思考</option><option value="low">思考·低</option><option value="medium">思考·中</option><option value="high">思考·高</option></select><ChevronDown size={12} /></label><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => setScopeOpen(!scopeOpen)}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button> : <button className="send-button" onClick={submit} disabled={busy || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
       </div>
     </div>
   </aside>;

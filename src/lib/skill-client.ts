@@ -10,8 +10,10 @@ export interface AgentStatus {
   provider: AgentProvider;
   providers: { id: AgentProvider; name: string }[];
   models: { id: string; name: string; isDefault: boolean }[];
-  config: { provider: AgentProvider; model: string; baseUrl: string;
-    providerConfigs: Record<string, { baseUrl: string; model: string }>; skillPaths: Record<string, string> };
+  config: {
+    provider: AgentProvider; model: string; baseUrl: string;
+    providerConfigs: Record<string, { baseUrl: string; model: string }>; skillPaths: Record<string, string>
+  };
   skills: (Omit<SkillInfo, 'available'> & { path: string | null; configured: boolean })[];
   busy: boolean;
   latex?: { engine: string; version: string; missing: string[]; preferredMathFonts: boolean; ready: boolean; message: string };
@@ -87,10 +89,15 @@ export async function runSkill(
   let pending = '';
   let completed = false;
   let queuedText = '';
+  let queuedThinking = '';
   let textTimer: ReturnType<typeof setTimeout> | undefined;
   let lastProgress = '';
   function flushText() {
     clearTimeout(textTimer); textTimer = undefined;
+    if (queuedThinking) {
+      const content = queuedThinking; queuedThinking = '';
+      if (!signal.aborted) onEvent({ type: 'thinking', content });
+    }
     if (!queuedText) return;
     const content = queuedText; queuedText = '';
     if (!signal.aborted) onEvent({ type: 'text', content });
@@ -103,12 +110,18 @@ export async function runSkill(
     } catch {
       throw new Error('Coding Agent 返回内容无法读取，请检查接口输出。');
     }
-    if (!event || !['progress', 'text', 'artifact', 'done', 'error'].includes(event.type)) {
+    if (!event || !['progress', 'text', 'thinking', 'artifact', 'done', 'error'].includes(event.type)) {
       throw new Error('Coding Agent 返回了无法识别的内容。');
     }
     if (event.type === 'text') {
       queuedText += event.content;
       lastProgress = '';
+      textTimer ??= setTimeout(flushText, 50);
+      return;
+    }
+    // 思考增量单独合批，避免每个 token 都触发一次 React 更新。
+    if (event.type === 'thinking') {
+      queuedThinking += event.content;
       textTimer ??= setTimeout(flushText, 50);
       return;
     }

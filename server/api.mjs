@@ -85,12 +85,15 @@ function checkRequest(request) {
     if (error) throw new HttpError(400, error);
     if (request.page !== request.pageRange.start) throw new HttpError(400, '请求页码应为指定范围的起始页。');
   } else if (request.pageRange !== undefined) throw new HttpError(400, '页码范围只能用于“指定页码”操作。');
+  if (request.thinkingLevel !== undefined && !['off', 'low', 'medium', 'high'].includes(request.thinkingLevel)) {
+    throw new HttpError(400, '思考模式只能选关闭、低、中或高。');
+  }
   if (request.scope === 'selection' && !request.selectedText.trim()) throw new HttpError(400, '请先选中文字，或改用指定页码。');
   if (request.templateId !== undefined && !slideTemplates.some(template => template.id === request.templateId)) {
     throw new HttpError(400, '请选择白底深蓝、米白宋体或蓝色标题栏模板。');
   }
   if (request.referenceIds !== undefined && (!Array.isArray(request.referenceIds) || request.referenceIds.length > 50
-      || request.referenceIds.some(id => typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)))) {
+    || request.referenceIds.some(id => typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)))) {
     throw new HttpError(400, '请选择当前课程的辅助资料，每次最多 50 份。');
   }
 }
@@ -124,8 +127,10 @@ async function runAgent(req, res, request, skills) {
       'X-Accel-Buffering': 'no',
     });
     res.flushHeaders();
-    await writeEvent(res, { type: 'progress', message: request.scope === 'range'
-      ? `正在准备教材 PDF 第 ${request.pageRange.start}–${request.pageRange.end} 页的任务…` : '正在准备课程资料…' }, controller.signal);
+    await writeEvent(res, {
+      type: 'progress', message: request.scope === 'range'
+        ? `正在准备教材 PDF 第 ${request.pageRange.start}–${request.pageRange.end} 页的任务…` : '正在准备课程资料…'
+    }, controller.signal);
     saveGeneratedArtifact = await createGeneratedArtifactSaver(request.book.id, request);
     controller.signal.throwIfAborted();
     for await (const rawEvent of codingAgent(request, {
@@ -134,7 +139,7 @@ async function runAgent(req, res, request, skills) {
       outputUrl: (filename) => outputUrl(request.book.id, filename),
     })) {
       let event = rawEvent;
-      if (!event || !['progress', 'text', 'artifact', 'done', 'error'].includes(event.type)) {
+      if (!event || !['progress', 'text', 'thinking', 'artifact', 'done', 'error'].includes(event.type)) {
         throw new Error('Coding Agent 返回了无法识别的内容。');
       }
       if (event.type === 'done') {

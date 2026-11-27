@@ -1,6 +1,8 @@
 export type SkillId = 'chat' | 'textbook-parse' | 'explain' | 'quiz' | 'mindmap' | 'knowledge-graph' | 'slides' | 'video';
 export type Scope = 'page' | 'section' | 'chapter' | 'selection' | 'range' | 'book' | 'none';
 export type KnowledgeGraphDetail = 'overview' | 'detailed';
+// off 才是真正关闭；其余档位会向模型发送 reasoning_effort。
+export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high';
 
 export interface KnowledgeGraphEvidence {
   page: number;
@@ -142,6 +144,7 @@ export interface SkillRequest {
   artifact?: Artifact;
   referenceIds?: string[];
   images?: Pick<PromptImage, 'mimeType' | 'data'>[];
+  thinkingLevel?: ThinkingLevel;
   history: { role: 'user' | 'assistant'; content: string }[];
 }
 
@@ -170,6 +173,7 @@ export type Artifact = (
 export type SkillEvent =
   | { type: 'progress'; message: string }
   | { type: 'text'; content: string }
+  | { type: 'thinking'; content: string }
   | { type: 'artifact'; artifact: Artifact }
   | { type: 'done' }
   | { type: 'error'; message: string };
@@ -184,4 +188,6 @@ export interface Message {
   status?: 'running' | 'done' | 'error' | 'stopped';
   progress?: string;
   artifacts?: Artifact[];
+  /** 模型原生思考内容；只有开启了思考模式的模型才会产生。 */
+  thinking?: string;
 }

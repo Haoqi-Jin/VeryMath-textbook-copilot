@@ -340,14 +340,26 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
 
     const configuredModel = modelRuntime.getModel(status.config.provider, status.config.model) || (await modelRuntime.getAvailable()).find(m => m.provider === status.config.provider);
     if (!configuredModel) fail(503, '没有找到可用的模型，请检查 API Key 配置。');
-    const isEcnuVisionModel = status.config.provider === 'custom'
+    const isEcnuModel = status.config.provider === 'custom'
       && ['ecnu-max', 'ecnu-plus'].includes(status.config.model)
       && configuredModel.baseUrl.includes('chat.ecnu.edu.cn');
-    const model = request.images?.length && isEcnuVisionModel
-      ? { ...configuredModel, input: [...new Set([...configuredModel.input, 'image'])] }
-      : configuredModel;
+    const modelOverrides = {};
+    if (request.images?.length && isEcnuModel) {
+      modelOverrides.input = [...new Set([...configuredModel.input, 'image'])];
+    }
+    // ChatECNU 只认 system/user/assistant/tool，而 Pi 对声明了 reasoning 的模型会改用
+    // developer 角色发系统提示；同时关闭 thinking 时必须显式传 'off'，否则默认 medium。
+    const thinkingLevel = ['low', 'medium', 'high'].includes(request.thinkingLevel) ? request.thinkingLevel : 'off';
+    if (isEcnuModel) {
+      modelOverrides.reasoning = thinkingLevel !== 'off';
+      modelOverrides.compat = { ...configuredModel.compat, supportsDeveloperRole: false };
+    }
+    const model = Object.keys(modelOverrides).length ? { ...configuredModel, ...modelOverrides } : configuredModel;
     if (request.images?.length && !model.input.includes('image')) {
       fail(400, '当前模型未声明支持图片输入；请切换到支持视觉输入的模型后重试。');
+    }
+    if (thinkingLevel !== 'off' && !model.reasoning) {
+      fail(400, '当前模型未声明思考能力，请先关闭思考模式或切换到支持思考的模型。');
     }
 
     const skillFiles = context.skills
@@ -367,6 +379,7 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
       agentDir: agentDir,
       model,
       modelRuntime,
+      thinkingLevel,
       tools: ['read', shellTool, 'edit', 'write', 'read_textbook_pages', 'read_file', 'list_outputs', 'search_textbook_pages', 'render_lecture_video'],
       customTools: piTools,
       resourceLoader: loader,
@@ -386,6 +399,9 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
       if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') {
         hasText = true;
         eventQueue.push({ type: 'text', content: event.assistantMessageEvent.delta });
+      } else if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'thinking_delta') {
+        // 思考内容是模型原生返回的推理片段，前端单独折叠展示，不混进正文。
+        eventQueue.push({ type: 'thinking', content: event.assistantMessageEvent.delta });
       } else if (event.type === 'message_end' && !hasText && event.message?.role === 'assistant') {
         const text = event.message.content?.filter(c => c.type === 'text').map(c => c.text).join('') || '';
         if (text) { hasText = true; eventQueue.push({ type: 'text', content: text }); }
