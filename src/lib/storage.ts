@@ -101,6 +101,32 @@ export function editMindmapNode(courseId: string, artifactId: string, nodeId: st
   return getJson(`${coursePath(courseId)}/artifacts/${encodeURIComponent(artifactId)}/nodes/${encodeURIComponent(nodeId)}`, { method: 'PATCH', ...jsonBody({ userText }) });
 }
 
+// 产物资料库：以 outputs 目录里的真实文件为准，与 state.json 登记的 artifacts 互补。
+export interface OutputFile {
+  path: string;
+  name: string;
+  folder: string;
+  kind: 'markdown' | 'pdf' | 'image' | 'video' | 'data' | 'source' | 'other';
+  size: number;
+  modifiedAt: string;
+}
+
+export function listOutputs(courseId: string, signal?: AbortSignal): Promise<{ files: OutputFile[]; total: number }> {
+  return getJson(`${coursePath(courseId)}/outputs`, { signal });
+}
+
+export function deleteOutput(courseId: string, path: string): Promise<{ path: string; trash: string }> {
+  return getJson(`${coursePath(courseId)}/outputs/delete`, { method: 'POST', ...jsonBody({ path }) });
+}
+
+export function renameOutput(courseId: string, from: string, to: string): Promise<{ from: string; to: string }> {
+  return getJson(`${coursePath(courseId)}/outputs/rename`, { method: 'POST', ...jsonBody({ from, to }) });
+}
+
+export function outputDownloadUrl(courseId: string, path: string): string {
+  return `${coursePath(courseId)}/outputs/${path.split('/').map(encodeURIComponent).join('/')}`;
+}
+
 export function listConversations(courseId: string): Promise<ConversationInfo[]> {
   return getJson(`${coursePath(courseId)}/conversations`);
 }

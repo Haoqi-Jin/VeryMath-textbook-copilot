@@ -10,6 +10,7 @@ import type { SetStateAction } from 'react';
 import TextbookReader from './components/TextbookReader';
 import CopilotPanel from './components/CopilotPanel';
 import ArtifactViewer, { MaterialsLibrary } from './components/ArtifactViewer';
+import OutputsBrowser from './components/OutputsBrowser';
 import AgentConnection from './components/AgentConnection';
 import CourseReferences from './components/CourseReferences';
 import HeaderSlot from './components/HeaderSlot';
@@ -367,7 +368,7 @@ export default function App() {
         {book ? <>
           <div className={`reader-mount ${activeTab === 'textbook' ? '' : 'hidden'}`}><TextbookReader theme={theme} onTheme={setTheme} book={book} page={page} navigationId={pageNavigationId} onPageChange={goToPage} onVisiblePageChange={visiblePageChanged} onDocumentReady={documentReady} onTextChange={textReady} onSelectionChange={selectionReady} onCapturePage={blob => void addPromptImageBlob(blob)} bookmarked={bookmarks.includes(page)} onToggleBookmark={() => { setBookmarks(current => current.includes(page) ? current.filter(number => number !== page) : [...current, page]); setToast(bookmarks.includes(page) ? '已移除书签。' : `已收藏第 ${page} 页。`); }} /></div>
           <div className={`reader-mount ${activeTab === 'references' ? '' : 'hidden'}`}><CourseReferences key={book.id} book={book} busy={agentBusy || workspace.switching || moving || importing} onWorkingChange={setReferencesWorking} selected={selectedReferences} onSelect={setSelectedReferences} onAsk={() => { setContextArtifactId(null); clearSelection(); setReferenceQuestionId(value => value + 1); setMobileView('copilot'); }} /></div>
-          {(['materials', 'mindmaps', 'knowledge-graphs', 'quizzes', 'slides'] as ReaderSection[]).includes(activeTab as ReaderSection) && <MaterialsLibrary artifacts={artifacts} kind={sectionKind(activeTab as ReaderSection)} excludeKinds={activeTab === 'materials' ? Object.values(sectionKinds) : undefined} book={book} onOpen={openArtifact} />}
+          {(['materials', 'mindmaps', 'knowledge-graphs', 'quizzes', 'slides'] as ReaderSection[]).includes(activeTab as ReaderSection) && <MaterialsLibrary artifacts={artifacts} kind={sectionKind(activeTab as ReaderSection)} excludeKinds={activeTab === 'materials' ? Object.values(sectionKinds) : undefined} book={book} onOpen={openArtifact}>{activeTab === 'materials' ? <OutputsBrowser courseId={book.id}/> : null}</MaterialsLibrary>}
           {activeArtifact && <ArtifactViewer key={activeArtifact.id} artifact={activeArtifact} onPage={goToPage} book={book} onQuizAction={busy || workspace.switching || moving ? undefined : (question, answer, action) => {
             setContextArtifactId(activeArtifact.id);
             const prompt = action === 'feedback'

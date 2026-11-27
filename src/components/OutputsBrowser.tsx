@@ -1,0 +1,155 @@
+// 产物资料库：列出课程 outputs 目录里的真实文件。
+//
+// 与「学习资料」里按 artifacts 渲染的卡片互补：卡片回答"生成了什么"，
+// 这里回答"文件夹里到底有什么"，包括模型用工具直接写、没登记进 JSON 的文件。
+// 重命名与删除都以文件系统为准，删除是软删除（服务端移到 outputs/.trash）。
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { FileText, FileImage, FileVideo, FileCode2, FileIcon, FolderOpen, LoaderCircle, Pencil, RefreshCw, Trash2, X, Check } from 'lucide-react';
+import { deleteOutput, listOutputs, outputDownloadUrl, renameOutput, type OutputFile } from '../lib/storage';
+
+const kindMeta: Record<OutputFile['kind'], { label: string; icon: typeof FileText }> = {
+  markdown: { label: '笔记', icon: FileText },
+  pdf: { label: 'PDF', icon: FileText },
+  image: { label: '图片', icon: FileImage },
+  video: { label: '视频', icon: FileVideo },
+  data: { label: '数据', icon: FileCode2 },
+  source: { label: '源码', icon: FileCode2 },
+  other: { label: '文件', icon: FileIcon },
+};
+
+const filters: { id: 'all' | OutputFile['kind']; label: string }[] = [
+  { id: 'all', label: '全部' },
+  { id: 'markdown', label: '笔记' },
+  { id: 'pdf', label: 'PDF' },
+  { id: 'image', label: '图片' },
+  { id: 'video', label: '视频' },
+  { id: 'source', label: '源码' },
+];
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function splitPath(path: string): { folder: string; base: string } {
+  const index = path.lastIndexOf('/');
+  return index < 0 ? { folder: '', base: path } : { folder: path.slice(0, index), base: path.slice(index + 1) };
+}
+
+export default function OutputsBrowser({ courseId }: { courseId: string }) {
+  const [files, setFiles] = useState<OutputFile[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const [filter, setFilter] = useState<'all' | OutputFile['kind']>('all');
+  const [editing, setEditing] = useState('');
+  const [draft, setDraft] = useState('');
+  const [pending, setPending] = useState('');
+
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    try {
+      const result = await listOutputs(courseId, signal);
+      setFiles(result.files);
+      setError('');
+    } catch (err) {
+      if (signal?.aborted) return;
+      setError(err instanceof Error ? err.message : '读取产物目录失败。');
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, [courseId]);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    setEditing('');
+    void refresh(abort.signal);
+    return () => abort.abort();
+  }, [refresh]);
+
+  const visible = useMemo(
+    () => (filter === 'all' ? files : files.filter(file => file.kind === filter)),
+    [files, filter],
+  );
+
+  async function remove(file: OutputFile) {
+    if (!window.confirm(`删除「${file.name}」？文件会移到 outputs/.trash，可以手动找回。`)) return;
+    setPending(file.path); setError(''); setNote('');
+    try {
+      await deleteOutput(courseId, file.path);
+      setNote(`已删除 ${file.name}（已移入 outputs/.trash）。`);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '删除失败。');
+    } finally { setPending(''); }
+  }
+
+  async function commitRename(file: OutputFile) {
+    const name = draft.trim();
+    if (!name || name === file.name) { setEditing(''); return; }
+    const { folder } = splitPath(file.path);
+    const next = folder ? `${folder}/${name}` : name;
+    setPending(file.path); setError(''); setNote('');
+    try {
+      const result = await renameOutput(courseId, file.path, next);
+      setNote(`已重命名为 ${result.to}。`);
+      setEditing('');
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '重命名失败。');
+    } finally { setPending(''); }
+  }
+
+  return <details className="outputs-browser">
+    <summary>
+      <FolderOpen size={16}/>产物文件<span>{files.length ? `${files.length} 个文件` : '空'}</span>
+      <button type="button" className="text-button" aria-label="刷新产物列表" onClick={event => { event.preventDefault(); void refresh(); }}>
+        <RefreshCw size={14} className={loading ? 'spin' : ''}/>
+      </button>
+    </summary>
+    <p className="outputs-hint">这里列出课程 <code>outputs/</code> 目录里的全部文件，包括直接写盘的产物。删除会移到 <code>outputs/.trash</code>，可以手动找回。</p>
+    <div className="outputs-filters">
+      {filters.map(item => <button key={item.id} type="button" className={filter === item.id ? 'active' : ''} onClick={() => setFilter(item.id)}>{item.label}</button>)}
+    </div>
+    {error && <p className="outputs-feedback error" role="alert">{error}</p>}
+    {note && <p className="outputs-feedback" role="status">{note}</p>}
+    {loading && !files.length ? <p className="outputs-empty"><LoaderCircle size={16} className="spin"/>正在读取…</p>
+      : visible.length ? <ul className="outputs-list">
+        {visible.map(file => {
+          const meta = kindMeta[file.kind];
+          const ItemIcon = meta.icon;
+          const isEditing = editing === file.path;
+          return <li key={file.path}>
+            <ItemIcon size={18} aria-hidden="true"/>
+            <span className="outputs-name">
+              {isEditing ? <input
+                autoFocus
+                value={draft}
+                onChange={event => setDraft(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter') void commitRename(file);
+                  if (event.key === 'Escape') setEditing('');
+                }}
+                aria-label="新文件名"
+              /> : <a href={outputDownloadUrl(courseId, file.path)} target="_blank" rel="noreferrer">{file.name}</a>}
+              <small>{meta.label} · {formatSize(file.size)} · {file.folder}</small>
+            </span>
+            {isEditing ? <>
+              <button type="button" className="text-button" aria-label="确认重命名" disabled={pending === file.path} onClick={() => void commitRename(file)}>
+                {pending === file.path ? <LoaderCircle size={14} className="spin"/> : <Check size={14}/>}
+              </button>
+              <button type="button" className="text-button" aria-label="取消重命名" onClick={() => setEditing('')}><X size={14}/></button>
+            </> : <>
+              <button type="button" className="text-button" aria-label={`重命名 ${file.name}`} onClick={() => { setEditing(file.path); setDraft(file.name); }}>
+                <Pencil size={14}/>
+              </button>
+              <button type="button" className="text-button" aria-label={`删除 ${file.name}`} disabled={pending === file.path} onClick={() => void remove(file)}>
+                {pending === file.path ? <LoaderCircle size={14} className="spin"/> : <Trash2 size={14}/>}
+              </button>
+            </>}
+          </li>;
+        })}
+      </ul> : <p className="outputs-empty">还没有产物文件。生成的第一份资料会出现在这里。</p>}
+  </details>;
+}

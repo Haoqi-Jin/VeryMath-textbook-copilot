@@ -126,6 +126,15 @@ pages: 46-52
 4. 对话/页码等归属信息逐步建立元数据索引；不从文件名猜来源。
 5. Obsidian 目录就是产物实际存放位置，资料库操作直接作用于该目录。
 
+### 首版实现（已完成）
+
+- 服务端 `server/output-library.mjs`：`listOutputs` 递归列出、`deleteOutput` 移到 `outputs/.trash/<时间戳>/<原路径>`、`renameOutput` 同目录改名。
+- 路径校验双层：`normalizeRelative` 拒绝绝对路径、反斜杠、`.`/`..` 与内部目录（`.build`/`.rag`/`.trash`）；`inside()` 再用 `resolve` 前缀确认落点在 outputs 内。重命名禁止改扩展名、目标已存在时 409。
+- 路由：`GET /api/courses/:id/outputs`、`POST .../outputs/delete`、`POST .../outputs/rename`；动作路由只在 POST 时拦截，`GET outputs/rename` 仍按普通文件名下载。
+- 前端 `src/components/OutputsBrowser.tsx`：折叠区显示真实文件（类型筛选、大小、所在目录、下载链接、重命名、删除），挂在「学习资料」页资料卡片下方。
+- 验收：真实课程 47 个文件全部列出（`.build` 未出现）；重命名往返成功；`../escaped.md` 与 `.build/x.md` 均 400；软删除后原文件消失、副本落在 `.trash/2026-11-27T16-16-25-300Z/notes/probe-delete.md`；UI 显示「产物文件 47 个文件」与 6 个筛选按钮。
+- 已知限制：重命名只改文件，不重写 state.json 里 artifacts 的 url，旧对话卡片会 404；元数据索引留待后续。
+
 ## Phase 5：旁支对话
 
 `/btw` 使用当前轮的选文、页码、教材和必要历史快照发起一次影子请求；回答放入独立折叠卡，不加入主线 `messages/history`。这样旁支能看懂当前上下文，但后续主线不会记住旁支内容。首版不实现旁支持久化、切换和合并；若后续需要回访，再升级为会话 ID + 服务端会话存储。

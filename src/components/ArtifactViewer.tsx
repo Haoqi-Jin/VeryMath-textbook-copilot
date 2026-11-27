@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Background, Controls, ReactFlow, type Node, type Edge, type NodeChange, type ReactFlowInstance } from '@xyflow/react';
 import dagre from '@dagrejs/dagre';
 import { ArrowLeft, ArrowRight, Download, File as FileIcon, FileText, FolderOpen, ExternalLink, Network, Waypoints, Video, Presentation, Pencil, X, LoaderCircle } from 'lucide-react';
@@ -218,12 +218,13 @@ export default function ArtifactViewer({artifact,onPage,book,onEditNode,onQuizAc
   </section>;
 }
 
-export function MaterialsLibrary({ artifacts, onOpen, kind, excludeKinds, book }: {
+export function MaterialsLibrary({ artifacts, onOpen, kind, excludeKinds, book, children }: {
   artifacts: Artifact[];
   onOpen: (artifact: Artifact) => void;
   kind?: Artifact['kind'];
   excludeKinds?: Artifact['kind'][];
   book?: Book;
+  children?: ReactNode;
 }) {
   const materialTypes: Record<Artifact['kind'], { title: string; icon: typeof FileText }> = {
     quiz: { title: '练习卡片', icon: FileText },
@@ -266,5 +267,6 @@ export function MaterialsLibrary({ artifacts, onOpen, kind, excludeKinds, book }
         : <>在右侧选择学习工具。生成完成后，<br/>资料会自动出现在这里，随时回来查看。</>}</p>
       {!category && <div className="empty-material-types"><span><FileText size={16}/>讲解笔记</span><span><FileIcon size={16}/>文件</span><span><Video size={16}/>讲解视频</span></div>}
     </div>}
+    {children}
   </div>;
 }

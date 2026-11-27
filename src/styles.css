@@ -3580,6 +3580,149 @@ dialog::backdrop {
    margin-top: 8px
 }
 
+/* 产物资料库：以 outputs 目录的真实文件为准，卡片列表看不到的文件也在这里。 */
+.outputs-browser {
+   margin-top: 30px;
+   border-top: 1px solid var(--border);
+   padding-top: 18px
+}
+
+.outputs-browser summary {
+   display: flex;
+   align-items: center;
+   gap: 8px;
+   cursor: pointer;
+   font-size: 13px;
+   font-weight: 600;
+   color: var(--text)
+}
+
+.outputs-browser summary span {
+   font-weight: 400;
+   font-size: 11px;
+   color: var(--muted)
+}
+
+.outputs-browser summary .text-button {
+   margin-left: auto
+}
+
+.outputs-hint {
+   margin: 10px 0 12px;
+   color: var(--muted);
+   font-size: 12px;
+   line-height: 1.6
+}
+
+.outputs-hint code {
+   padding: 1px 4px;
+   border-radius: 4px;
+   background: var(--surface-muted);
+   font-size: 11px
+}
+
+.outputs-filters {
+   display: flex;
+   flex-wrap: wrap;
+   gap: 6px;
+   margin-bottom: 12px
+}
+
+.outputs-filters button {
+   padding: 3px 10px;
+   border: 1px solid var(--border);
+   border-radius: 999px;
+   background: transparent;
+   color: var(--text-secondary);
+   font-size: 11px;
+   cursor: pointer
+}
+
+.outputs-filters button.active {
+   border-color: var(--accent-border);
+   background: var(--surface-muted);
+   color: var(--text)
+}
+
+.outputs-list {
+   list-style: none;
+   margin: 0;
+   padding: 0;
+   display: grid;
+   gap: 2px
+}
+
+.outputs-list li {
+   display: flex;
+   align-items: center;
+   gap: 10px;
+   padding: 7px 8px;
+   border-radius: 8px
+}
+
+.outputs-list li:hover {
+   background: var(--surface-muted)
+}
+
+.outputs-name {
+   display: grid;
+   gap: 1px;
+   min-width: 0;
+   flex: 1
+}
+
+.outputs-name a {
+   color: var(--text);
+   font-size: 12px;
+   text-decoration: none;
+   word-break: break-all
+}
+
+.outputs-name a:hover {
+   text-decoration: underline
+}
+
+.outputs-name small {
+   color: var(--muted);
+   font-size: 10px;
+   word-break: break-all
+}
+
+.outputs-name input {
+   width: 100%;
+   padding: 2px 6px;
+   border: 1px solid var(--accent-border);
+   border-radius: 5px;
+   background: var(--surface);
+   color: var(--text);
+   font-size: 12px
+}
+
+.outputs-list .text-button {
+   flex: none;
+   padding: 3px;
+   color: var(--muted)
+}
+
+.outputs-empty {
+   margin: 0;
+   display: flex;
+   align-items: center;
+   gap: 6px;
+   color: var(--muted);
+   font-size: 12px
+}
+
+.outputs-feedback {
+   margin: 0 0 10px;
+   font-size: 12px;
+   color: var(--text-secondary)
+}
+
+.outputs-feedback.error {
+   color: #b3261e
+}
+
 /* Obsidian 绑定状态：ready 时是普通说明，未就绪时用警示色，但不阻断写文件。 */
 .obsidian-note {
    display: flex;
