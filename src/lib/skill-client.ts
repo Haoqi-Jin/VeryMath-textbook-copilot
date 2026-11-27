@@ -18,6 +18,7 @@ export interface TopicPackInfo {
 export interface ObsidianInfo {
   vault: string;
   ready: boolean;
+  running?: boolean;
   subdir: string;
   message: string;
 }
@@ -77,6 +78,9 @@ async function agentAction(action: string, value: unknown = {}, method = 'POST')
 
 export const configureProvider = (config: { provider?: string; apiKey?: string; baseUrl?: string; model?: string; skillPaths?: Record<string, string>; topicPacks?: string[]; obsidianVault?: string }) => agentAction('configure', config);
 export const saveAgentConfig = configureProvider;
+
+// 主动探测 Obsidian 进程（清理缓存后重新跑一次 CLI），返回刷新后的完整状态。
+export const probeObsidian = () => agentAction('obsidian');
 
 export async function listModels(providerId: string): Promise<{ id: string; name: string; isDefault: boolean }[]> {
   const response = await fetch(`/api/agent/models?provider=${encodeURIComponent(providerId)}`);

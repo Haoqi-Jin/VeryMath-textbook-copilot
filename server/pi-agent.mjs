@@ -122,13 +122,17 @@ export async function getPiAgentStatus(refresh = false) {
   // Vault 路径只校验目录可读；Obsidian 是否在运行另行探测，两者任一不可用都允许写文件。
   const vaultPath = saved.obsidianVault || '';
   const vaultOk = vaultPath ? await readable(vaultPath) : false;
+  // 只有配置了 Vault 才探测进程，否则没必要为一次状态查询拉起 CLI。
+  const probe = vaultPath ? await probeObsidian() : null;
   const obsidian = {
     vault: vaultPath,
     ready: vaultOk,
+    running: Boolean(probe?.running),
     subdir: obsidianSubdir,
-    message: !vaultPath ? '未配置 Obsidian Vault目录，暂不会写入笔记。'
-      : vaultOk ? `已将 Obsidian Vault 指向 ${vaultPath}，产物会写入 ${obsidianSubdir}/ 子目录。`
-        : 'Obsidian Vault 目录不可读，请重新选择。',
+    message: !vaultPath ? '未配置 Obsidian Vault 目录，暂不会写入笔记。'
+      : !vaultOk ? 'Obsidian Vault 目录不可读，请重新选择。'
+        : probe?.running ? `已绑定 ${vaultPath}，Obsidian 正在运行，可直接打开笔记。`
+          : `已绑定 ${vaultPath}。笔记会照常写入；打开与搜索需要先启动 Obsidian。`,
   };
 
   const phase = connected ? 'connected' : authStatus ? 'not-configured' : 'disconnected';
@@ -281,6 +285,11 @@ export async function configureProvider(value = {}) {
   return getPiAgentStatus();
 }
 
+export async function probeObsidianStatus() {
+  await probeObsidian({ fresh: true });
+  return getPiAgentStatus();
+}
+
 export async function listModels(providerId) {
   if (!modelRuntime) throw new Error('ModelRuntime 尚未初始化。');
   try {
@@ -349,7 +358,7 @@ LaTeX 环境检查结果：${JSON.stringify(status.latex)}。编译使用检测�
     // 未配置 Vault 时整段不出现，避免模型尝试调用一个必定失败的工具。
     const vaultPathForPrompt = savedPrefs.obsidianVault || '';
     const obsidianInstructions = vaultPathForPrompt ? `
-Obsidian 工具：用户的 Obsidian Vault 位于 ${vaultPathForPrompt}，笔记统一写在 Vault 下的 ${obsidianSubdir}/ 目录（obsidian_note 会自动加上这一层，path 传相对 ${obsidianSubdir}/ 的路径）。当用户要求"整理成笔记 / 存到 Obsidian / 归档到知识库 / 在 Obsidian 里打开"时使用它：action=write 写 Markdown，action=open 打开，action=search 搜索，action=list 看已存笔记。写入正文用 Markdown，开头加 frontmatter（title、course 为「${request.book.title}」、source 为教材名，涉及页码时加 pages）。写完告诉用户文件落在 ${obsidianSubdir}/ 下的哪个路径，以及在 Obsidian 里能看到这个文件；不要声称已在 Obsidian 中打开，除非确实调用了 action=open 且成功。open 和 search 依赖 Obsidian 正在运行，失败时把失败原因转述给用户，并说明笔记文件本身已经写好了。
+Obsidian 工具：用户的 Obsidian Vault 位于 ${vaultPathForPrompt}，笔记统一写在 Vault 下的 ${obsidianSubdir}/ 目录（obsidian_note 会自动加上这一层，path 传相对 ${obsidianSubdir}/ 的路径）。约定结构是 ${obsidianSubdir}/<课程名>/notes/<主题>.md，整套课件、视频等成品仍放 outputs/，Obsidian 里只放可读的 Markdown 笔记。当用户要求"整理成笔记 / 存到 Obsidian / 归档到知识库 / 在 Obsidian 里打开"时使用它：action=write 写 Markdown，action=open 打开，action=search 搜索，action=list 看已存笔记。写入正文用 Markdown，开头加 frontmatter（title、course 为「${request.book.title}」、source 为教材名，涉及页码时加 pages）。写完告诉用户文件落在 ${obsidianSubdir}/ 下的哪个路径，以及在 Obsidian 里能看到这个文件；不要声称已在 Obsidian 中打开，除非确实调用了 action=open 且成功。open 和 search 依赖 Obsidian 正在运行，失败时把失败原因转述给用户，并说明笔记文件本身已经写好了。
 ` : '';    const videoInstructions = request.skillId === 'video' || request.artifact?.kind === 'video' ? `
 本轮是讲解视频任务，不要把 mp4 拼装命令写给别人执行，改用 render_lecture_video 工具：它接受 title 与 segments（每段 title/bullets/narration），内部完成排版、配音与合成，并直接写入 outputs/videos/。
 渲染环境检查结果：${JSON.stringify(videoEnvironment)}。${videoEnvironment.ready ? '' : `当前环境不可用（${videoEnvironment.message}），请先向用户说明缺什么，或退一步只交付讲稿，不要谎称视频已生成。`}

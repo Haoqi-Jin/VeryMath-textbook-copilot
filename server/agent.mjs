@@ -6,5 +6,6 @@ export {
   listModels,
   getSkillAvailability,
   runPiAgent as codingAgent,
+  probeObsidianStatus,
   disposePiAgent as disposeAgent,
 } from './pi-agent.mjs';

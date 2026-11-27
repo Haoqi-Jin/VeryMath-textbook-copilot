@@ -14,9 +14,10 @@ import { Type } from 'typebox';
 import { defineTool } from '@earendil-works/pi-coding-agent';
 
 const CLI_TIMEOUT = 20_000;
+const PROBE_TIMEOUT = 5_000;
 const SUBDIR = 'VeryMath';
 
-function runObsidian(args) {
+function runObsidian(args, timeout = CLI_TIMEOUT) {
   return new Promise((resolveResult, reject) => {
     // Windows 上官方入口是 Obsidian.com（GUI 子系统，不弹控制台）。
     const command = process.platform === 'win32' ? 'Obsidian.com' : 'obsidian';
@@ -25,8 +26,8 @@ function runObsidian(args) {
     let stderr = '';
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      reject(new Error('Obsidian 命令超过 20 秒未返回，可能未在运行。'));
-    }, CLI_TIMEOUT);
+      reject(new Error(`Obsidian 命令超过 ${Math.round(timeout / 1000)} 秒未返回，可能未在运行。`));
+    }, timeout);
     child.stdout.on('data', chunk => { stdout += chunk; });
     child.stderr.on('data', chunk => { stderr += chunk; });
     child.on('error', error => {
@@ -42,15 +43,22 @@ function runObsidian(args) {
   });
 }
 
-export async function probeObsidian() {
+// 状态接口会被频繁调用（打开设置、刷新），探测结果缓存 45 秒，避免反复拉起进程。
+let probeCache = { at: 0, value: null };
+
+export async function probeObsidian({ fresh = false } = {}) {
+  if (!fresh && probeCache.value && Date.now() - probeCache.at < 45_000) return probeCache.value;
+  let value;
   try {
-    const output = await runObsidian(['vault']);
+    const output = await runObsidian(['vault'], PROBE_TIMEOUT);
     const vault = /^name\s+(.+)$/im.exec(output)?.[1]?.trim() || '';
     const path = /^path\s+(.+)$/im.exec(output)?.[1]?.trim() || '';
-    return { running: true, vault, path, message: vault ? `已连接 Obsidian Vault：${vault}` : 'Obsidian 在运行，但没有返回 Vault 信息。' };
+    value = { running: true, vault, path, message: vault ? `Obsidian 正在运行：${vault}` : 'Obsidian 在运行，但没有返回 Vault 信息。' };
   } catch (error) {
-    return { running: false, vault: '', path: '', message: `未能连接 Obsidian：${error.message}` };
+    value = { running: false, vault: '', path: '', message: `未能连接 Obsidian：${error.message}` };
   }
+  probeCache = { at: Date.now(), value };
+  return value;
 }
 
 // 只允许写在 <vault>/VeryMath 内：防止模型把任意路径传给 Vault 目录。

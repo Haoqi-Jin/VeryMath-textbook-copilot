@@ -3,7 +3,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { extname, resolve, sep } from 'node:path';
-import { codingAgent, getAgentStatus, getSkillAvailability, configureAgent, listModels } from './agent.mjs';
+import { codingAgent, getAgentStatus, getSkillAvailability, configureAgent, listModels, probeObsidianStatus } from './agent.mjs';
 export { disposeAgent } from './agent.mjs';
 import { createAccessMiddleware } from './access.mjs';
 import { handleCourseApi } from './course-api.mjs';
@@ -227,6 +227,10 @@ async function handleApi(req, res, next) {
     if (req.method !== 'POST') throw new HttpError(405, '此地址仅支持 POST。');
     if (!req.headers['content-type']?.includes('application/json')) throw new HttpError(415, '请以 JSON 格式发送请求。');
     return sendJson(res, 200, await configureAgent(await readBody(req)));
+  }
+  if (pathname === '/api/agent/obsidian') {
+    if (req.method !== 'POST') throw new HttpError(405, '此地址仅支持 POST。');
+    return sendJson(res, 200, await probeObsidianStatus());
   }
   if (pathname === '/api/agent/models') {
     if (req.method !== 'GET') throw new HttpError(405, '此地址仅支持 GET。');
