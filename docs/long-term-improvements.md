@@ -17,9 +17,8 @@
 ## 当前进度
 
 - Phase 1 的滚动锁、回到底部按钮和选区颜色统一已提交（`36e4a0e`），`npm run build` 通过。
-- Phase 2 图片输入 MVP 已改入工作树：Ctrl+V 粘贴、当前 PDF 页快照、预览/移除、单轮最多 3 张；服务端只把 ChatECNU 的 `ecnu-max`/`ecnu-plus` 标记为视觉输入，不自动切模型。TypeScript/Vite 构建、Node 语法检查、Integrated Browser 截页/模拟粘贴和超限请求 400 校验均通过。
-- 尚未将教材图片发给真实模型，避免未确认前把课程内容传给外部服务；真实模型端到端验收与 Phase 2 Git checkpoint 待完成。
-- 本机 Obsidian 1.15.0 / CLI 可用；官方 CLI 文档已确认搜索、create/append/move/rename/delete、属性、双链/反链、打开文件等命令。
+- Phase 2 图片输入 MVP 已提交（`9279f42`）：Ctrl+V 粘贴、当前 PDF 页快照、预览/移除、单轮最多 3 张；服务端只把 ChatECNU 的 `ecnu-max`/`ecnu-plus` 标记为视觉输入，不自动切模型。
+- 真实模型端到端验收已通过：截图第 51 页后翻到第 60 页再提问，`ecnu-max` 答出图片独有的页眉“4.1. 临近算子和临近梯度 / 45”，与第 51 页 textLayer 原文逐字一致，与当前页文本（4.2 临近梯度 / 54）无关，证明图片确实进入模型；粘贴 PNG 30KB → 压缩后 JPEG base64 17.5K 字符；4 张/`image/gif`/非 base64/单张超 1.5M 返回 400，总量超 4MB 返回 413。
 - 本机 Obsidian 1.15.0 / CLI 可用；官方 CLI 文档已确认搜索、create/append/move/rename/delete、属性、双链/反链、打开文件等命令。
 
 ## 已确认的产品选择
