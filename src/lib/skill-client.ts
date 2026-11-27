@@ -14,6 +14,14 @@ export interface TopicPackInfo {
   scripts: number;
 }
 
+// Obsidian Vault 连接状态：vault 为空表示未配置。
+export interface ObsidianInfo {
+  vault: string;
+  ready: boolean;
+  subdir: string;
+  message: string;
+}
+
 export interface AgentStatus {
   connected: boolean;
   phase: 'connected' | 'not-configured' | 'disconnected';
@@ -28,6 +36,7 @@ export interface AgentStatus {
   };
   skills: (Omit<SkillInfo, 'available'> & { path: string | null; configured: boolean })[];
   topicPacks?: TopicPackInfo[];
+  obsidian?: ObsidianInfo;
   busy: boolean;
   latex?: { engine: string; version: string; missing: string[]; preferredMathFonts: boolean; ready: boolean; message: string };
   modelNote: string;
@@ -66,7 +75,7 @@ async function agentAction(action: string, value: unknown = {}, method = 'POST')
   return response.json() as Promise<AgentStatus>;
 }
 
-export const configureProvider = (config: { provider?: string; apiKey?: string; baseUrl?: string; model?: string; skillPaths?: Record<string, string>; topicPacks?: string[] }) => agentAction('configure', config);
+export const configureProvider = (config: { provider?: string; apiKey?: string; baseUrl?: string; model?: string; skillPaths?: Record<string, string>; topicPacks?: string[]; obsidianVault?: string }) => agentAction('configure', config);
 export const saveAgentConfig = configureProvider;
 
 export async function listModels(providerId: string): Promise<{ id: string; name: string; isDefault: boolean }[]> {

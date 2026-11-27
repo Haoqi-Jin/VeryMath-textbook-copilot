@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Eye, EyeOff, LoaderCircle, RefreshCw, Key, Plus, Plug } from 'lucide-react';
+import { Check, ChevronDown, Eye, EyeOff, LoaderCircle, RefreshCw, Key, Plus, Plug, NotebookPen } from 'lucide-react';
 import { configureProvider, getAgentStatus, listModels, saveAgentConfig, type AgentProvider, type AgentStatus } from '../lib/skill-client';
 
 interface Props {
@@ -24,6 +24,7 @@ export default function AgentConnection({ status, active, busy, onChange }: Prop
   const [showKey, setShowKey] = useState(false);
   const [paths, setPaths] = useState<Record<string, string>>({});
   const [topicDraft, setTopicDraft] = useState('');
+  const [vaultDraft, setVaultDraft] = useState('');
   const [working, setWorking] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -39,6 +40,7 @@ export default function AgentConnection({ status, active, busy, onChange }: Prop
     setBaseUrl(status.config.baseUrl || '');
     setModelDraft(status.config.model || '');
     setPaths(Object.fromEntries(status.skills.map(skill => [skill.id, skill.path || ''])));
+    setVaultDraft(status.obsidian?.vault || '');
   }, [status]);
 
   useEffect(() => {
@@ -100,8 +102,13 @@ export default function AgentConnection({ status, active, busy, onChange }: Prop
     if (saved) setTopicDraft('');
   }
 
-  const step = connected ? 3 : provider ? 2 : 1;
+  // 保存 Vault 路径：空字符串表示解除绑定，服务端会把字段删掉。
+  async function saveVault() {
+    const next = vaultDraft.trim();
+    await perform('保存 Obsidian', () => saveAgentConfig({ obsidianVault: next }), next ? '已绑定 Obsidian Vault。' : '已解除 Obsidian 绑定。');
+  }
 
+  const step = connected ? 3 : provider ? 2 : 1;
   return <div className="agent-setup">
     <ol className="connection-steps" aria-label="Agent 配置步骤">
       {['选择模型服务', '填写 API Key', '开始使用'].map((label, index) => <li key={label} className={step >= index + 1 ? 'current' : ''}>
@@ -213,6 +220,20 @@ export default function AgentConnection({ status, active, busy, onChange }: Prop
           {working === '添加专题包' ? <LoaderCircle size={15} className="spin"/> : <Plus size={15}/>}添加
         </button>
         {status?.topicPacks?.length ? <button className="secondary-button" disabled={locked || !status} onClick={() => void perform('清空专题包', () => saveAgentConfig({ topicPacks: [] }), '已清空外部专题包。')}>清空全部</button> : null}
+      </div>
+    </details>
+    <details className="agent-details obsidian-vault">
+      <summary>Obsidian 笔记<span>{status?.obsidian?.ready ? '已绑定 Vault' : '未绑定'}</span><ChevronDown size={15}/></summary>
+      <p className="topic-pack-hint">绑定后，让 Agent「整理成笔记 / 存到 Obsidian」时，笔记会直接写进 Vault 的 <code>{status?.obsidian?.subdir || 'VeryMath'}/</code> 目录，在 Obsidian 里立即可见。路径可在 Obsidian 的库切换界面查看。</p>
+      {status?.obsidian && <p className={`obsidian-note ${status.obsidian.ready ? '' : 'is-warning'}`}><NotebookPen size={14}/>{status.obsidian.message}</p>}
+      <label className="agent-field"><span>Vault 目录<small>指向 Obsidian 库的根文件夹</small></span>
+        <input value={vaultDraft} onChange={event => setVaultDraft(event.target.value)} placeholder="D:\Obsidian" autoComplete="off" spellCheck={false} disabled={locked}/>
+      </label>
+      <div className="topic-pack-actions">
+        <button className="secondary-button" disabled={locked || !status} onClick={() => void saveVault()}>
+          {working === '保存 Obsidian' ? <LoaderCircle size={15} className="spin"/> : <Check size={15}/>}保存 Vault 路径
+        </button>
+        {status?.obsidian?.vault ? <button className="secondary-button" disabled={locked || !status} onClick={() => void perform('保存 Obsidian', () => saveAgentConfig({ obsidianVault: '' }), '已解除 Obsidian 绑定。')}>解除绑定</button> : null}
       </div>
     </details>
     <p className="agent-footnote">问答、文件处理和 Skill 调用由内置 Agent 执行。API Key 保存在本机，不经过第三方中转。</p>

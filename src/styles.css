@@ -3579,3 +3579,28 @@ dialog::backdrop {
    gap: 8px;
    margin-top: 8px
 }
+
+/* Obsidian 绑定状态：ready 时是普通说明，未就绪时用警示色，但不阻断写文件。 */
+.obsidian-note {
+   display: flex;
+   align-items: flex-start;
+   gap: 6px;
+   margin: 0 0 10px;
+   padding: 8px 10px;
+   border: 1px solid var(--border);
+   border-radius: 8px;
+   background: var(--surface-muted);
+   color: var(--text-secondary);
+   font-size: 12px;
+   line-height: 1.5
+}
+
+.obsidian-note svg {
+   flex: none;
+   margin-top: 1px
+}
+
+.obsidian-note.is-warning {
+   border-color: #e0b34b;
+   color: #8a6410
+}

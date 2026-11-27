@@ -109,6 +109,15 @@ pages: 46-52
 
 这类头部叫 frontmatter（Markdown 文件的元数据区），Obsidian/其他知识库软件可据此筛选和检索；正文仍是普通 Markdown 和数学公式。它只是文件格式的一部分，首版由 VeryMath 自动生成，不要求用户手写，也不需要为此调用 CLI。
 
+### 首版实现（已完成）
+
+- 服务端 `server/obsidian-tools.mjs` 提供单工具 `obsidian_note`，动作 `write | open | search | list`；写入走 `fs`（不需要 Obsidian 运行），`open`/`search` 走 `Obsidian.com` 官方 CLI。
+- 路径限制在 `<Vault>/VeryMath/` 内：`safeTarget` 用 `resolve` + 前缀比较，越界（如 `../../escape.md`）直接拒绝；非 `.md` 拒写。
+- 设置项 `obsidianVault` 存进 agent 设置，校验绝对路径 + 可读目录；状态接口返回 `obsidian: {vault, ready, subdir, message}`。
+- 系统提示词仅在已配置 Vault 时注入指引（含 frontmatter 要求、不许谎称已打开），未配置时整段不出现。
+- 设置面板新增「Obsidian 笔记」分组：显示绑定状态、Vault 路径输入、保存/解除绑定。
+- 验收：真实 `ecnu-max` 一轮请求写出 `D:\Obsidian\VeryMath\最优化与机器学习\ℓ1-正则逻辑回归_教材p10.md`（7068 字节，frontmatter 含 title/course/source/pages）；工具层四动作自检通过，越界写入被拒；`Obsidian.com open` 返回 `Opened: ...`；UI 显示「Obsidian 笔记已绑定 Vault」。
+
 ### 资料库
 
 1. 增加安全的 outputs 递归列表 API，返回相对路径、类型、大小、修改时间；跳过 `.build`、`.rag` 等内部目录。
