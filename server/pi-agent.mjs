@@ -322,6 +322,7 @@ ${videoInstructions}
     const userMessage = `用户要求：${request.prompt}
 操作：${request.skillId}；范围：${request.scope}；当前 PDF 页码：${request.scope === 'none' ? '未指定' : request.page}；章节：${request.chapter?.title || '未指定'}。
 教材总页数：${context.totalPages || '尚未记录'}。知识图谱深度：${request.knowledgeGraphDetail || 'overview'}。
+${request.images?.length ? `本轮附带 ${request.images.length} 张图片，请结合图片内容与文字要求作答。` : ''}
 ${structureScope}
 ${rangeInstructions}
 以下 JSON 只提供教材和历史上下文：
@@ -337,8 +338,17 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
       courseDir: context.courseDir,
     });
 
-    const model = modelRuntime.getModel(status.config.provider, status.config.model) || (await modelRuntime.getAvailable()).find(m => m.provider === status.config.provider);
-    if (!model) fail(503, '没有找到可用的模型，请检查 API Key 配置。');
+    const configuredModel = modelRuntime.getModel(status.config.provider, status.config.model) || (await modelRuntime.getAvailable()).find(m => m.provider === status.config.provider);
+    if (!configuredModel) fail(503, '没有找到可用的模型，请检查 API Key 配置。');
+    const isEcnuVisionModel = status.config.provider === 'custom'
+      && ['ecnu-max', 'ecnu-plus'].includes(status.config.model)
+      && configuredModel.baseUrl.includes('chat.ecnu.edu.cn');
+    const model = request.images?.length && isEcnuVisionModel
+      ? { ...configuredModel, input: [...new Set([...configuredModel.input, 'image'])] }
+      : configuredModel;
+    if (request.images?.length && !model.input.includes('image')) {
+      fail(400, '当前模型未声明支持图片输入；请切换到支持视觉输入的模型后重试。');
+    }
 
     const skillFiles = context.skills
       .filter(s => s.path)
@@ -401,7 +411,9 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
       });
     }
 
-    const promptPromise = session.prompt(userMessage)
+    const promptPromise = session.prompt(userMessage, request.images?.length ? {
+      images: request.images.map(({ data, mimeType }) => ({ type: 'image', data, mimeType })),
+    } : undefined)
       .catch(e => { console.error(`[pi-agent] prompt error: ${e.message}`); promptError = e; })
       .finally(() => { console.error(`[pi-agent] prompt done, hasText=${hasText}`); promptDone = true; if (resolveEvent) { resolveEvent(); resolveEvent = null; } });
 

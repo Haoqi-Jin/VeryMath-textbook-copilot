@@ -26,9 +26,8 @@ function sendJson(res, status, value) {
   res.end(JSON.stringify(value));
 }
 
-function readBody(req) {
+function readBody(req, limit = 2 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
-    const limit = 2 * 1024 * 1024;
     let size = 0;
     const chunks = [];
     let failed = false;
@@ -67,6 +66,19 @@ function checkRequest(request) {
     || !Array.isArray(request.history)
     || !request.history.every((item) => item && ['user', 'assistant'].includes(item.role) && typeof item.content === 'string')) {
     throw new HttpError(400, '缺少教材、页码、操作范围或问题内容，请刷新页面后重试。');
+  }
+  if (request.images !== undefined) {
+    if (!Array.isArray(request.images) || request.images.length > 3) throw new HttpError(400, '每轮最多附加 3 张图片。');
+    let totalCharacters = 0;
+    for (const image of request.images) {
+      if (!image || typeof image !== 'object' || !['image/jpeg', 'image/png', 'image/webp'].includes(image.mimeType)
+        || typeof image.data !== 'string' || image.data.length === 0 || image.data.length > 1_500_000
+        || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(image.data)) {
+        throw new HttpError(400, '图片格式无效或尺寸过大，请重新粘贴较小的图片。');
+      }
+      totalCharacters += image.data.length;
+    }
+    if (totalCharacters > 4 * 1024 * 1024) throw new HttpError(413, '图片总大小超过限制，请减少图片数量或缩小图片。');
   }
   if (request.scope === 'range') {
     const error = pageRangeError(request.pageRange);
@@ -221,7 +233,7 @@ async function handleApi(req, res, next) {
   if (pathname === '/api/agent/run') {
     if (req.method !== 'POST') throw new HttpError(405, '运行 Coding Agent 请使用 POST。');
     if (!req.headers['content-type']?.includes('application/json')) throw new HttpError(415, '请以 JSON 格式发送请求。');
-    const request = await readBody(req);
+    const request = await readBody(req, 6 * 1024 * 1024);
     checkRequest(request);
     const status = await getAgentStatus();
     const skill = getSkillAvailability(status).find((item) => item.id === request.skillId);

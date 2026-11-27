@@ -16,8 +16,10 @@
 
 ## 当前进度
 
-- Phase 1 的滚动锁、回到底部按钮和选区颜色统一已改入工作树；相关 TypeScript/CSS 编辑器诊断通过。
-- `npm run build` 已通过；桌面手工回归与 Git checkpoint 仍待完成。提交前先检查 status，按功能拆分 checkpoint，不覆盖已有提交。
+- Phase 1 的滚动锁、回到底部按钮和选区颜色统一已提交（`36e4a0e`），`npm run build` 通过。
+- Phase 2 图片输入 MVP 已改入工作树：Ctrl+V 粘贴、当前 PDF 页快照、预览/移除、单轮最多 3 张；服务端只把 ChatECNU 的 `ecnu-max`/`ecnu-plus` 标记为视觉输入，不自动切模型。TypeScript/Vite 构建、Node 语法检查、Integrated Browser 截页/模拟粘贴和超限请求 400 校验均通过。
+- 尚未将教材图片发给真实模型，避免未确认前把课程内容传给外部服务；真实模型端到端验收与 Phase 2 Git checkpoint 待完成。
+- 本机 Obsidian 1.15.0 / CLI 可用；官方 CLI 文档已确认搜索、create/append/move/rename/delete、属性、双链/反链、打开文件等命令。
 - 本机 Obsidian 1.15.0 / CLI 可用；官方 CLI 文档已确认搜索、create/append/move/rename/delete、属性、双链/反链、打开文件等命令。
 
 ## 已确认的产品选择

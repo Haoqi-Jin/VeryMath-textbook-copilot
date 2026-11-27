@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookMarked, BookOpen, Bookmark, Check, ChevronDown, ChevronRight, ChevronsLeft, FileText, FolderOpen, Network, Waypoints, LibraryBig, LoaderCircle, Menu, PanelLeft, Plus, Presentation, Search, Settings2, Sparkles, Upload, X, CircleHelp, History, AlertCircle } from 'lucide-react';
-import type { Artifact, Book, Chapter, ConversationInfo, CourseReference, Message, PageRange, ReadingState, Scope, SkillId, SkillInfo } from './lib/types';
+import type { Artifact, Book, Chapter, ConversationInfo, CourseReference, Message, PageRange, PromptImage, ReadingState, Scope, SkillId, SkillInfo } from './lib/types';
 import { getAgentStatus, getSkills, runSkill, skillsFromStatus, type AgentStatus } from './lib/skill-client';
 import { editMindmapNode, getConversation, listConversations, saveBookMetadata, savePageText, uploadBook } from './lib/storage';
 import { useCourseWorkspace } from './lib/useCourseWorkspace';
@@ -15,6 +15,7 @@ import CourseReferences from './components/CourseReferences';
 import HeaderSlot from './components/HeaderSlot';
 import { useColumnWidths } from './components/ColumnResizers';
 import { DEFAULT_THEME, isThemeId } from './lib/theme';
+import { createPromptImage, PROMPT_IMAGE_LIMIT, PROMPT_IMAGE_TOTAL_LIMIT } from './lib/image-attachments';
 
 type ReaderSection = 'materials' | 'mindmaps' | 'knowledge-graphs' | 'quizzes' | 'slides';
 // 独立成标签的类型不再进入「学习资料」总览。
@@ -53,6 +54,9 @@ export default function App() {
   const [selectedReferences, setSelectedReferences] = useState<CourseReference[]>([]);
   const [referenceQuestionId, setReferenceQuestionId] = useState(0);
   const [selectedText, setSelectedText] = useState('');
+  const [promptImages, setPromptImages] = useState<PromptImage[]>([]);
+  const promptImagesRef = useRef<PromptImage[]>([]);
+  promptImagesRef.current = promptImages;
   const [selectionPages, setSelectionPages] = useState<{ start: number; end: number } | null>(null);
   const [openTabs, setOpenTabs] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<string>('textbook');
@@ -94,6 +98,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     setSelectedReferences([]); setOpenTabs([]); setActiveTab('textbook'); setContextArtifactId(null); setSelectedText(''); setSelectionPages(null); setPageText(''); setQuery('');
+    promptImagesRef.current = []; setPromptImages([]);
     setCollapsed(new Set(book?.chapters.filter(item => item.level === 0).slice(1).map(item => item.id) || []));
   }, [book?.id]);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(''), 5000); return () => clearTimeout(timer); }, [toast]);
@@ -109,6 +114,7 @@ export default function App() {
       await workspace.flush();
       setReading(current => ({ ...current, conversationId: crypto.randomUUID(), messages: [] }));
       setContextArtifactId(null); setSelectedReferences([]);
+      promptImagesRef.current = []; setPromptImages([]);
     } catch (error) { setToast(error instanceof Error ? error.message : '请先保存当前对话。'); }
     finally { conversationChanging.current = false; setMoving(false); }
   }
@@ -187,6 +193,29 @@ export default function App() {
   function stopTask() { controller.current?.abort(); controller.current = null; setBusy(false); setMessages(current => current.map(message => message.status === 'running' ? { ...message, status: 'stopped', progress: '已停止。你可以调整要求后重新发送。' } : message)); }
   function clearSelection() { setSelectedText(''); setSelectionPages(null); window.getSelection()?.removeAllRanges(); }
 
+  const addPromptImage = useCallback((image: PromptImage) => {
+    const current = promptImagesRef.current;
+    if (current.length >= PROMPT_IMAGE_LIMIT) { setToast(`每轮最多附加 ${PROMPT_IMAGE_LIMIT} 张图片。`); return; }
+    if (current.reduce((sum, item) => sum + item.data.length, 0) + image.data.length > PROMPT_IMAGE_TOTAL_LIMIT) {
+      setToast('图片总大小超过限制，请移除一张或缩小图片。'); return;
+    }
+    const next = [...current, image];
+    promptImagesRef.current = next;
+    setPromptImages(next);
+    setMobileView('copilot');
+  }, []);
+
+  const addPromptImageBlob = useCallback(async (blob: Blob) => {
+    try { addPromptImage(await createPromptImage(blob)); }
+    catch (error) { setToast(error instanceof Error ? error.message : '图片处理失败，请重试。'); }
+  }, [addPromptImage]);
+
+  const removePromptImage = useCallback((id: string) => {
+    const next = promptImagesRef.current.filter(image => image.id !== id);
+    promptImagesRef.current = next;
+    setPromptImages(next);
+  }, []);
+
   async function editNode(artifactId: string, nodeId: string, userText: string) {
     if (!book) throw new Error('请先打开一本教材。');
     const courseId = book.id;
@@ -202,13 +231,14 @@ export default function App() {
     setToast('补充文字已保存。');
   }
 
-  async function sendSkill(skillId: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: 'overview' | 'detailed', templateId?: string, artifactOverride?: Artifact, pageRange?: PageRange) {
+  async function sendSkill(skillId: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: 'overview' | 'detailed', templateId?: string, artifactOverride?: Artifact, pageRange?: PageRange, images: PromptImage[] = []) {
     if (!book || busy || workspace.switching || conversationChanging.current) return;
     if (scope === 'range') {
       const error = pageRangeError(pageRange, book.totalPages);
       if (error) { setToast(error); return; }
     }
     if (scope === 'selection' && !selectedText.trim()) { setToast('请先在教材上拖选文字，或改用指定页码。'); return; }
+    if (images.length) { promptImagesRef.current = []; setPromptImages([]); }
     const quotePages = selectedText ? selectionPages : null;
     const quotedPages = scope === 'selection' ? quotePages : null;
     const requestPage = scope === 'none' ? 1 : scope === 'range' ? pageRange!.start : artifactOverride?.source?.page ?? quotedPages?.start ?? page;
@@ -223,10 +253,10 @@ export default function App() {
     const abort = new AbortController(); controller.current = abort; setBusy(true);
     setMobileView('copilot');
     const userId = crypto.randomUUID(), assistantId = crypto.randomUUID();
-    const submittedPrompt = scope === 'range' ? `【教材 PDF 第 ${pageRange!.start}–${pageRange!.end} 页】\n${prompt}` : prompt;
+    const submittedPrompt = `${scope === 'range' ? `【教材 PDF 第 ${pageRange!.start}–${pageRange!.end} 页】\n` : ''}${prompt}${images.length ? `\n[附图 ${images.length} 张]` : ''}`;
     setMessages(current => [...current, { id: userId, role: 'user', content: submittedPrompt, skillId, references: references.map(({ id, title, url }) => ({ id, title, url })) }, { id: assistantId, role: 'assistant', content: '', skillId, status: 'running', startedAt: Date.now(), progress: '请求已发送，正在准备课程任务…' }]);
     try {
-      await runSkill({ skillId, referenceIds: references.map(item => item.id), ...(skillId === 'slides' && templateId ? { templateId } : {}), book: { id: book.id, title: book.title, filename: book.filename, totalPages: book.totalPages, local: book.local }, chapter: requestChapter, page: requestPage, scope, ...(scope === 'range' ? { pageRange } : {}), ...(skillId === 'knowledge-graph' ? { knowledgeGraphDetail: knowledgeGraphDetail || 'overview' } : {}), selectedText: !artifactOverride && scope === 'selection' ? quote : '', pageText: scope !== 'none' && requestPage === page ? pageText : '', prompt, artifact: requestedArtifact, history: messages.filter(message => message.status !== 'error' && message.status !== 'stopped').map(({ role, content }) => ({ role, content })) }, event => {
+      await runSkill({ skillId, referenceIds: references.map(item => item.id), ...(skillId === 'slides' && templateId ? { templateId } : {}), book: { id: book.id, title: book.title, filename: book.filename, totalPages: book.totalPages, local: book.local }, chapter: requestChapter, page: requestPage, scope, ...(scope === 'range' ? { pageRange } : {}), ...(skillId === 'knowledge-graph' ? { knowledgeGraphDetail: knowledgeGraphDetail || 'overview' } : {}), selectedText: !artifactOverride && scope === 'selection' ? quote : '', pageText: scope !== 'none' && requestPage === page ? pageText : '', prompt, artifact: requestedArtifact, ...(images.length ? { images: images.map(({ mimeType, data }) => ({ mimeType, data })) } : {}), history: messages.filter(message => message.status !== 'error' && message.status !== 'stopped').map(({ role, content }) => ({ role, content })) }, event => {
         if (abort.signal.aborted || controller.current !== abort) return;
         if (event.type === 'artifact') {
           const artifact = event.artifact;
@@ -333,7 +363,7 @@ export default function App() {
 
       <main id="course-reading" className="reading-panel">
         {book ? <>
-          <div className={`reader-mount ${activeTab === 'textbook' ? '' : 'hidden'}`}><TextbookReader theme={theme} onTheme={setTheme} book={book} page={page} navigationId={pageNavigationId} onPageChange={goToPage} onVisiblePageChange={visiblePageChanged} onDocumentReady={documentReady} onTextChange={textReady} onSelectionChange={selectionReady} bookmarked={bookmarks.includes(page)} onToggleBookmark={() => { setBookmarks(current => current.includes(page) ? current.filter(number => number !== page) : [...current, page]); setToast(bookmarks.includes(page) ? '已移除书签。' : `已收藏第 ${page} 页。`); }} /></div>
+          <div className={`reader-mount ${activeTab === 'textbook' ? '' : 'hidden'}`}><TextbookReader theme={theme} onTheme={setTheme} book={book} page={page} navigationId={pageNavigationId} onPageChange={goToPage} onVisiblePageChange={visiblePageChanged} onDocumentReady={documentReady} onTextChange={textReady} onSelectionChange={selectionReady} onCapturePage={blob => void addPromptImageBlob(blob)} bookmarked={bookmarks.includes(page)} onToggleBookmark={() => { setBookmarks(current => current.includes(page) ? current.filter(number => number !== page) : [...current, page]); setToast(bookmarks.includes(page) ? '已移除书签。' : `已收藏第 ${page} 页。`); }} /></div>
           <div className={`reader-mount ${activeTab === 'references' ? '' : 'hidden'}`}><CourseReferences key={book.id} book={book} busy={agentBusy || workspace.switching || moving || importing} onWorkingChange={setReferencesWorking} selected={selectedReferences} onSelect={setSelectedReferences} onAsk={() => { setContextArtifactId(null); clearSelection(); setReferenceQuestionId(value => value + 1); setMobileView('copilot'); }} /></div>
           {(['materials', 'mindmaps', 'knowledge-graphs', 'quizzes', 'slides'] as ReaderSection[]).includes(activeTab as ReaderSection) && <MaterialsLibrary artifacts={artifacts} kind={sectionKind(activeTab as ReaderSection)} excludeKinds={activeTab === 'materials' ? Object.values(sectionKinds) : undefined} book={book} onOpen={openArtifact} />}
           {activeArtifact && <ArtifactViewer key={activeArtifact.id} artifact={activeArtifact} onPage={goToPage} book={book} onQuizAction={busy || workspace.switching || moving ? undefined : (question, answer, action) => {
@@ -346,7 +376,7 @@ export default function App() {
         </> : <div className="boot-state">{bootError ? <><BookOpen size={36} /><h2>先打开一本教材</h2><p>{bootError}</p><button className="primary-button" onClick={() => fileInput.current?.click()}><Upload size={16} />导入 PDF</button></> : <><LoaderCircle className="spin" size={28} /><p>正在准备你的课程空间…</p></>}</div>}
       </main>
 
-      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || workspace.switching || moving} running={agentBusy} onSend={(id, prompt, scope, detail, template, range) => void sendSkill(id, prompt, scope, detail, template, undefined, range)} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onSettings={() => setShowSettings(true)} />}
+      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || workspace.switching || moving} running={agentBusy} images={promptImages} onAddImage={addPromptImage} onRemoveImage={removePromptImage} onSend={(id, prompt, scope, detail, template, range, images) => void sendSkill(id, prompt, scope, detail, template, undefined, range, images)} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onSettings={() => setShowSettings(true)} />}
     </div>
 
     <dialog className="settings-dialog" ref={settingsDialog} onCancel={() => setShowSettings(false)} onClick={event => { if (event.target === event.currentTarget) setShowSettings(false); }}>

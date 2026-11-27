@@ -121,6 +121,12 @@ export interface SkillInfo {
   templates?: { id: string; title: string; description: string }[];
 }
 
+export interface PromptImage {
+  id: string;
+  mimeType: 'image/jpeg';
+  data: string;
+}
+
 export interface SkillRequest {
   skillId: SkillId;
   book: { id: string; title: string; filename: string; totalPages?: number; local?: boolean };
@@ -135,6 +141,7 @@ export interface SkillRequest {
   templateId?: string;
   artifact?: Artifact;
   referenceIds?: string[];
+  images?: Pick<PromptImage, 'mimeType' | 'data'>[];
   history: { role: 'user' | 'assistant'; content: string }[];
 }
 

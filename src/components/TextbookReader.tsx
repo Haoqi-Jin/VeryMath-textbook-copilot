@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, Bookmark, ChevronLeft, ChevronRight, ExternalLink, LoaderCircle, Maximize, Minus, Plus, RotateCw } from 'lucide-react';
+import { AlertCircle, Bookmark, Camera, ChevronLeft, ChevronRight, ExternalLink, LoaderCircle, Maximize, Minus, Plus, RotateCw } from 'lucide-react';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
 import { EventBus, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -21,6 +21,7 @@ interface TextbookReaderProps {
   onDocumentReady: (data: { totalPages: number; chapters: Chapter[] }) => void;
   onTextChange: (bookId: string, page: number, text: string) => void;
   onSelectionChange: (text: string, pages?: { start: number; end: number }) => void;
+  onCapturePage: (image: Blob) => void;
   bookmarked: boolean;
   onToggleBookmark: () => void;
   theme: string;
@@ -63,7 +64,7 @@ function pdfErrorMessage(error: unknown) {
   return '教材暂时无法显示，请重试，或在新窗口打开原 PDF。';
 }
 
-export default function TextbookReader({ book, page, navigationId, onPageChange, onVisiblePageChange, onDocumentReady, onTextChange, onSelectionChange, bookmarked, onToggleBookmark, theme, onTheme }: TextbookReaderProps) {
+export default function TextbookReader({ book, page, navigationId, onPageChange, onVisiblePageChange, onDocumentReady, onTextChange, onSelectionChange, onCapturePage, bookmarked, onToggleBookmark, theme, onTheme }: TextbookReaderProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const pagesRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<PDFViewer | null>(null);
@@ -283,6 +284,15 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
     }
   }
 
+  function captureCurrentPage() {
+    const canvas = pagesRef.current?.querySelector<HTMLCanvasElement>(`.page[data-page-number="${currentPage}"] canvas`);
+    if (!canvas) { setTextNote('当前页尚未渲染完成，请稍后再试。'); return; }
+    canvas.toBlob(blob => {
+      if (blob) onCapturePage(blob);
+      else setTextNote('当前页截图失败，请稍后再试。');
+    }, 'image/jpeg', 0.9);
+  }
+
   const toolbar = (
     <div className="reader-toolbar" aria-label="教材阅读工具">
       <div className="reader-page-controls">
@@ -299,6 +309,9 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
         </button>
         <button type="button" className={`reader-icon-button${bookmarked ? ' is-marked' : ''}`} aria-label={bookmarked ? '移除本页书签' : '收藏本页'} title={bookmarked ? '移除本页书签' : '收藏本页'} onClick={onToggleBookmark} disabled={!viewerReady}>
           <Bookmark size={16} fill={bookmarked ? 'currentColor' : 'none'} />
+        </button>
+        <button type="button" className="reader-icon-button" aria-label="把当前页添加为图片" title="把当前 PDF 页作为图片添加到提问" onClick={captureCurrentPage} disabled={!viewerReady}>
+          <Camera size={16} />
         </button>
       </div>
       <div className="reader-zoom-controls">
