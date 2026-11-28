@@ -23,6 +23,14 @@ export interface ObsidianInfo {
   message: string;
 }
 
+// 联网与外部工具的真实可用性（本地探测，不依赖模型自述）。
+export interface WebToolInfo {
+  tool: string;
+  ready: boolean;
+  message: string;
+  entry?: string;
+}
+
 export interface AgentStatus {
   connected: boolean;
   phase: 'connected' | 'not-configured' | 'disconnected';
@@ -38,6 +46,7 @@ export interface AgentStatus {
   skills: (Omit<SkillInfo, 'available'> & { path: string | null; configured: boolean })[];
   topicPacks?: TopicPackInfo[];
   obsidian?: ObsidianInfo;
+  webTools?: { search: WebToolInfo; fetch: WebToolInfo };
   busy: boolean;
   latex?: { engine: string; version: string; missing: string[]; preferredMathFonts: boolean; ready: boolean; message: string };
   modelNote: string;

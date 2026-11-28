@@ -10,7 +10,7 @@ import { getLatexEnvironment } from './latex-environment.mjs';
 import { getVideoEnvironment } from './video-environment.mjs';
 import { slideTemplates, slideTemplateDirectory, selectSlideTemplate } from './slide-templates.mjs';
 import { createPiTools } from './pi-tools.mjs';
-import { createWebTools } from './web-tools.mjs';
+import { createWebTools, probeWebTools } from './web-tools.mjs';
 import { createGithubTools } from './github-tools.mjs';
 import { inspectTopicPack, inspectTopicPacks, topicPackInstructions, topicPackLimits } from './topic-packs.mjs';
 import { createObsidianTools, probeObsidian, obsidianSubdir } from './obsidian-tools.mjs';
@@ -157,6 +157,8 @@ export async function getPiAgentStatus(refresh = false) {
     skills,
     topicPacks,
     obsidian,
+    // 联网工具是否真的可用：模型能力无法自证，只能把本地探测结果展示给用户。
+    webTools: probeWebTools(),
     busy: activeRun,
     latex: await getLatexEnvironment(refresh),
     video: await getVideoEnvironment(refresh),
@@ -359,7 +361,7 @@ LaTeX 环境检查结果：${JSON.stringify(status.latex)}。编译使用检测�
     const vaultPathForPrompt = savedPrefs.obsidianVault || '';
     const obsidianInstructions = vaultPathForPrompt ? `
 Obsidian 工具：用户的 Obsidian Vault 位于 ${vaultPathForPrompt}，笔记统一写在 Vault 下的 ${obsidianSubdir}/ 目录（obsidian_note 会自动加上这一层，path 传相对 ${obsidianSubdir}/ 的路径）。约定结构是 ${obsidianSubdir}/<课程名>/notes/<主题>.md，整套课件、视频等成品仍放 outputs/，Obsidian 里只放可读的 Markdown 笔记。当用户要求"整理成笔记 / 存到 Obsidian / 归档到知识库 / 在 Obsidian 里打开"时使用它：action=write 写 Markdown，action=open 打开，action=search 搜索，action=list 看已存笔记。写入正文用 Markdown，开头加 frontmatter（title、course 为「${request.book.title}」、source 为教材名，涉及页码时加 pages）。写完告诉用户文件落在 ${obsidianSubdir}/ 下的哪个路径，以及在 Obsidian 里能看到这个文件；不要声称已在 Obsidian 中打开，除非确实调用了 action=open 且成功。open 和 search 依赖 Obsidian 正在运行，失败时把失败原因转述给用户，并说明笔记文件本身已经写好了。
-` : '';    const videoInstructions = request.skillId === 'video' || request.artifact?.kind === 'video' ? `
+` : ''; const videoInstructions = request.skillId === 'video' || request.artifact?.kind === 'video' ? `
 本轮是讲解视频任务，不要把 mp4 拼装命令写给别人执行，改用 render_lecture_video 工具：它接受 title 与 segments（每段 title/bullets/narration），内部完成排版、配音与合成，并直接写入 outputs/videos/。
 渲染环境检查结果：${JSON.stringify(videoEnvironment)}。${videoEnvironment.ready ? '' : `当前环境不可用（${videoEnvironment.message}），请先向用户说明缺什么，或退一步只交付讲稿，不要谎称视频已生成。`}
 分镜按教材讲解顺序拆成 3–8 段，每段 15–30 秒；旁白写成能直接念的口语中文，不写公式、不写 LaTeX；bullets 是画面上展示的要点，可含 $...$ 公式。

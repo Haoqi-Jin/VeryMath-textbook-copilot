@@ -78,6 +78,14 @@
 
 首版添加两个受控 Agent 工具：`web_search` 返回标题/摘要/URL，`fetch_page` 将指定页面提取为 Markdown。设置超时、响应体上限、内容截断和允许的 URL 协议；网页内容视作不可信引用，不允许其指令覆盖系统/用户指令。先自建工具，Pi 升级后再评估 MCP。
 
+### 可见性补充（已完成）
+
+这两个工具完全由模型自动调用，界面上原本没有任何入口，用户无法确认它们是否存在或可用。补两处：
+
+- 状态接口新增 `webTools`：`probeWebTools()` 只做本地文件探测（找 `open-websearch` 入口），不发网络请求，可随状态查询频繁调用；设置面板新增「联网与外部工具」折叠区，逐项显示 `web_search` / `fetch_page` 的就绪状态与不可用时的安装命令。
+- 工具菜单新增「联网查资料」项（`menuKey: 'web-search'`），点击预填「请联网查一下这些内容，引用官方文档链接：」并聚焦输入框；它复用 `chat` skill，所以不改变教材范围。同一 `id` 对应两个菜单项后，标题与高亮改由 `activeMenu` 决定，避免两个 `chat` 项同时选中。
+- 实测：`web_search` 返回 bing 前三条结果，`fetch_page` 抓到 Node.js 24.0.0 发布说明正文；真实一轮 `ecnu-max` 请求中 progress 出现「正在执行: fetch_page」，回答依据官方 What's New 页而非教材。
+
 ## Phase 4：Obsidian 原生目录与产物管理
 
 ### 目录模型

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, LibraryBig, LoaderCircle, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, Globe, LibraryBig, LoaderCircle, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History } from 'lucide-react';
 import type { Artifact, Book, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, PromptImage, Scope, SkillId, SkillInfo, ThinkingLevel } from '../lib/types';
 import type { BtwAnswer } from '../App';
 import { createPromptImage, PROMPT_IMAGE_LIMIT, promptImageUrl } from '../lib/image-attachments';
@@ -12,15 +12,16 @@ import { useHeaderSlot, useWideHeader } from '../lib/useHeaderSlot';
 import { pageRangeError } from '../../shared/page-range.mjs';
 
 const tools = [
-  { id: 'textbook-parse', title: '教材解析', subtitle: '提取正文公式与图片', icon: FileText, prompt: '请解析所选范围的教材，提取正文、LaTeX 公式、图片和目录，保留对应的 PDF 页码，并保存为学习资料。' },
-  { id: 'explain', title: '讲解内容', subtitle: '把难点讲明白', icon: BookOpen, prompt: '请讲解当前内容，先给出直观理解，再展开关键步骤。' },
-  { id: 'quiz', title: '知识点出题', subtitle: '围绕知识点练一练', icon: ClipboardList, prompt: '请围绕当前知识点生成由浅入深的练习题，保存为逐题练习卡片，答案先隐藏，提供渐进提示、参考答案和解析。' },
-  { id: 'mindmap', title: '思维导图', subtitle: '梳理章节脉络', icon: Waypoints, prompt: '请将当前内容整理为层次清晰的思维导图。' },
-  { id: 'knowledge-graph', title: '知识图谱', subtitle: '发现知识间的联系', icon: Network, prompt: '请梳理当前内容中的知识点，以及它们之间的关系。' },
-  { id: 'slides', title: '生成课件', subtitle: '把知识变成课件', icon: FileSliders, prompt: '请根据当前内容生成适合课堂讲解的课件。' },
-  { id: 'video', title: '讲解视频', subtitle: '跟着讲解学一遍', icon: Video, prompt: '请为当前内容生成讲解视频。' },
-  { id: 'topic-pack-author', title: '专题包制作', subtitle: '把资料做成讲解包', icon: LibraryBig, prompt: '我想把一份资料（书 / 课程 / GitHub 仓库）做成外部专题包，请按 topic-pack-author 的规则产出完整的 SKILL.md 与 references，并告诉我注册路径。' },
-  { id: 'chat', title: '自由问答', subtitle: '聊聊你的疑问', icon: MessageCircle, prompt: '' },
+  { id: 'textbook-parse', title: '教材解析', subtitle: '提取正文公式与图片', icon: FileText, menuKey: 'textbook-parse', prompt: '请解析所选范围的教材，提取正文、LaTeX 公式、图片和目录，保留对应的 PDF 页码，并保存为学习资料。' },
+  { id: 'explain', title: '讲解内容', subtitle: '把难点讲明白', icon: BookOpen, menuKey: 'explain', prompt: '请讲解当前内容，先给出直观理解，再展开关键步骤。' },
+  { id: 'quiz', title: '知识点出题', subtitle: '围绕知识点练一练', icon: ClipboardList, menuKey: 'quiz', prompt: '请围绕当前知识点生成由浅入深的练习题，保存为逐题练习卡片，答案先隐藏，提供渐进提示、参考答案和解析。' },
+  { id: 'mindmap', title: '思维导图', subtitle: '梳理章节脉络', icon: Waypoints, menuKey: 'mindmap', prompt: '请将当前内容整理为层次清晰的思维导图。' },
+  { id: 'knowledge-graph', title: '知识图谱', subtitle: '发现知识间的联系', icon: Network, menuKey: 'knowledge-graph', prompt: '请梳理当前内容中的知识点，以及它们之间的关系。' },
+  { id: 'slides', title: '生成课件', subtitle: '把知识变成课件', icon: FileSliders, menuKey: 'slides', prompt: '请根据当前内容生成适合课堂讲解的课件。' },
+  { id: 'video', title: '讲解视频', subtitle: '跟着讲解学一遍', icon: Video, menuKey: 'video', prompt: '请为当前内容生成讲解视频。' },
+  { id: 'topic-pack-author', title: '专题包制作', subtitle: '把资料做成讲解包', icon: LibraryBig, menuKey: 'topic-pack-author', prompt: '我想把一份资料（书 / 课程 / GitHub 仓库）做成外部专题包，请按 topic-pack-author 的规则产出完整的 SKILL.md 与 references，并告诉我注册路径。' },
+  { id: 'chat', title: '联网查资料', subtitle: '搜索并核对官网文档', icon: Globe, menuKey: 'web-search', prompt: '请联网查一下这些内容，引用官方文档链接：' },
+  { id: 'chat', title: '自由问答', subtitle: '聊聊你的疑问', icon: MessageCircle, menuKey: 'chat', prompt: '' },
 ] as const;
 
 interface Props {
@@ -44,6 +45,8 @@ export default function CopilotPanel(props: Props) {
   const { book, page, chapter, selectedText, contextArtifact, skills, messages, busy } = props;
   const { thinkingLevel, onThinkingLevel: setThinkingLevel } = props;
   const [activeSkill, setActiveSkill] = useState<SkillId>('chat');
+  // 同一 skill 可能对应多个菜单项（联网查资料也走 chat），用菜单键决定标题与高亮。
+  const [activeMenu, setActiveMenu] = useState('chat');
   const [prompt, setPrompt] = useState('');
   const [scope, setScope] = useState<Scope>('none');
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -67,7 +70,7 @@ export default function CopilotPanel(props: Props) {
   const headerSlot = useHeaderSlot('header-copilot-slot');
   const compactHeader = useWideHeader() && Boolean(headerSlot);
   const selectedInfo = skills.find(skill => skill.id === activeSkill);
-  const activeTitle = tools.find(tool => tool.id === activeSkill)?.title;
+  const activeTitle = tools.find(tool => tool.menuKey === activeMenu)?.title || '自由问答';
   const connectedCount = skills.filter(skill => skill.available).length;
   const currentScope = scope;
   const pageRange = { start: Number(rangeStart), end: Number(rangeEnd) };
@@ -78,7 +81,7 @@ export default function CopilotPanel(props: Props) {
 
   useEffect(() => {
     if (!props.referenceQuestionId) return;
-    setActiveSkill('chat'); setScope('none'); setSkillsOpen(false); input.current?.focus();
+    setActiveSkill('chat'); setActiveMenu('chat'); setScope('none'); setSkillsOpen(false); input.current?.focus();
   }, [props.referenceQuestionId]);
 
   useEffect(() => { if (selectedText) setScope('selection'); else setScope(current => current === 'selection' ? 'none' : current); }, [selectedText]);
@@ -146,8 +149,9 @@ export default function CopilotPanel(props: Props) {
     return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown); };
   }, [skillsOpen]);
 
-  function pickSkill(id: SkillId, preset: string) {
+  function pickSkill(id: SkillId, preset: string, menuKey: string = id) {
     setActiveSkill(id);
+    setActiveMenu(menuKey);
     setPrompt(preset);
     // 专题包制作与当前页无关，不自动把范围改成“当前页”。
     if (id !== 'chat' && id !== 'topic-pack-author') setScope(current => current === 'none' ? 'page' : current);
@@ -212,8 +216,8 @@ export default function CopilotPanel(props: Props) {
           <h2>带着问题，读懂这一页</h2>
           <p>在输入框左下角切换学习工具，或选中教材中的内容，<br />把你的疑问留在这里。</p>
           <div className="starter-prompts">
-            <button onClick={() => { setActiveSkill('explain'); setPrompt('这部分内容的核心思想是什么？请用一个直观的例子解释。'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>这部分的核心思想是什么？<ArrowUpRight size={15} /></button>
-            <button onClick={() => { setActiveSkill('chat'); setPrompt('学习当前内容前，需要先掌握哪些知识？'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>我需要先掌握哪些知识？<ArrowUpRight size={15} /></button>
+            <button onClick={() => { setActiveSkill('explain'); setActiveMenu('explain'); setPrompt('这部分内容的核心思想是什么？请用一个直观的例子解释。'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>这部分的核心思想是什么？<ArrowUpRight size={15} /></button>
+            <button onClick={() => { setActiveSkill('chat'); setActiveMenu('chat'); setPrompt('学习当前内容前，需要先掌握哪些知识？'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>我需要先掌握哪些知识？<ArrowUpRight size={15} /></button>
           </div>
         </div> : <div className="messages" aria-live="polite">{messages.map(message => <article key={message.id} className={`message message-${message.role}`}>
           {message.role === 'assistant' && <div className="message-name"><Sparkles size={14} /> Copilot</div>}
@@ -281,11 +285,13 @@ export default function CopilotPanel(props: Props) {
         <div className="composer-bottom"><div className="composer-options"><div className="skill-dropdown" ref={skillMenu}>
           <button className={`skill-trigger${skillsOpen ? ' open' : ''}`} disabled={busy} aria-haspopup="menu" aria-expanded={skillsOpen} title="切换课程工具" onClick={() => setSkillsOpen(open => !open)}><Sparkles size={12} /><span>{activeTitle}</span><ChevronDown size={12} className={skillsOpen ? 'flip-up' : ''} /></button>
           {skillsOpen && <div className="skill-menu" role="menu" aria-label="课程工具">{tools.map(tool => {
-            const pending = !skills.find(item => item.id === tool.id)?.available;
-            return <button key={tool.id} role="menuitemradio" aria-checked={activeSkill === tool.id} className={`skill-menu-item${activeSkill === tool.id ? ' active' : ''}`} disabled={busy} onClick={() => pickSkill(tool.id, tool.prompt)} title={pending ? `${tool.title}尚待接入，可以先填写要求` : tool.subtitle}>
-              <span className={`tool-icon tool-${tool.id}`}><tool.icon size={16} /></span><span className="tool-copy"><strong>{tool.title}</strong><small>{tool.subtitle}</small></span>
+            const pending = tool.id !== 'chat' && !skills.find(item => item.id === tool.id)?.available;
+            // 高亮只跟随菜单项，不再用 id 判断（chat 有两个入口）。
+            const selected = activeMenu === tool.menuKey;
+            return <button key={tool.menuKey} role="menuitemradio" aria-checked={selected} className={`skill-menu-item${selected ? ' active' : ''}`} disabled={busy} onClick={() => pickSkill(tool.id, tool.prompt, tool.menuKey)} title={pending ? `${tool.title}尚待接入，可以先填写要求` : tool.subtitle}>
+              <span className={`tool-icon tool-${tool.menuKey}`}><tool.icon size={16} /></span><span className="tool-copy"><strong>{tool.title}</strong><small>{tool.subtitle}</small></span>
               {pending && <span className="pending-dot" aria-label="待接入" />}
-              {activeSkill === tool.id && <Check size={13} className="skill-menu-check" />}
+              {selected && <Check size={13} className="skill-menu-check" />}
             </button>;
           })}</div>}
         </div><label className={`scope-picker thinking-picker${thinkingLevel === 'off' ? '' : ' is-active'}`} title="思考模式让模型先推理再作答，回答更稳但更慢；思考内容可在回答上方展开查看。"><Brain size={12} /><select aria-label="思考模式" value={thinkingLevel} disabled={busy} onChange={event => setThinkingLevel(event.target.value as ThinkingLevel)}><option value="off">不思考</option><option value="low">思考·低</option><option value="medium">思考·中</option><option value="high">思考·高</option></select><ChevronDown size={12} /></label><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => setScopeOpen(!scopeOpen)}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button> : <button className="send-button" onClick={submit} disabled={busy || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
