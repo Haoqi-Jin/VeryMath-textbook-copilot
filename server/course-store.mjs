@@ -79,6 +79,19 @@ async function readJson(path, fallback) {
   catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
 }
 
+// Windows 上目标文件被杀毒、索引或另一个进程短暂占用时，rename 会抛 EPERM/EBUSY。
+// 这类占用通常几十毫秒就释放，重试几次比让一次课程数据写入直接失败更贴近真实情况；
+// 真正没有权限（只读、目录错误）时重试完仍会抛出原错误。
+async function replaceFile(temporary, path) {
+  for (let attempt = 0; ; attempt += 1) {
+    try { await rename(temporary, path); return; }
+    catch (error) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code) || attempt >= 4) throw error;
+      await new Promise(resolve => setTimeout(resolve, 60 * (attempt + 1)));
+    }
+  }
+}
+
 async function writeFile(path, content) {
   await safePath(path);
   const temporary = resolve(dirname(path), `.writing-${randomUUID()}`);
@@ -87,7 +100,7 @@ async function writeFile(path, content) {
     await handle.writeFile(content);
     await handle.close();
     await safePath(path);
-    await rename(temporary, path);
+    await replaceFile(temporary, path);
   } catch (error) {
     await handle.close().catch(() => { });
     await rm(temporary, { force: true });

@@ -171,3 +171,50 @@ export function createObsidianTools(options) {
 
 export const obsidianSubdir = SUBDIR;
 export { isAbsolute };
+
+// —— 供 HTTP 接口复用：资料库里的 Markdown 一键「在 Obsidian 中打开」 ——
+// 工具层由模型调用，下面三个函数由按钮调用，共用同一套路径限制。
+
+// 把 Markdown 写到 <vault>/VeryMath/<subPath>，返回 Vault 内相对路径。
+export async function writeVaultNote(vaultPath, subPath, content) {
+  const target = safeTarget(vaultPath, subPath);
+  if (!/\.md$/i.test(target)) throw new Error('Obsidian 笔记需要 .md 扩展名。');
+  await mkdir(dirname(target), { recursive: true });
+  await writeFile(target, content, 'utf8');
+  return relative(resolve(vaultPath), target).split(sep).join('/');
+}
+
+// 让 Obsidian 打开笔记。失败不抛错：文件已经写好了，调用方只需要转述原因。
+export async function openVaultNote(vaultPath, subPath) {
+  const vaultRelative = `${SUBDIR}/${String(subPath || '').replace(/^[/\\]+/, '')}`;
+  try {
+    await runObsidian(['open', `path=${vaultRelative}`]);
+    return { opened: true, message: `已在 Obsidian 中打开 ${vaultRelative}。` };
+  } catch (error) {
+    return { opened: false, message: `笔记已就绪（${vaultRelative}），但未能让 Obsidian 打开：${error.message}` };
+  }
+}
+
+// 在 VeryMath/ 下按文件名找同名笔记（忽略大小写），返回相对 VeryMath 的路径。
+export async function findVaultNote(vaultPath, fileName) {
+  const root = resolve(vaultPath, SUBDIR);
+  if (!(await readableDir(root))) return '';
+  const wanted = fileName.toLowerCase();
+  async function walk(directory, prefix) {
+    let entries;
+    try { entries = await readdir(directory, { withFileTypes: true }); } catch { return ''; }
+    for (const entry of entries) {
+      // 跳过 Obsidian 自己的配置目录，避免命中插件或模板里的同名文件。
+      if (entry.isDirectory() && entry.name === '.obsidian') continue;
+      const next = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        const found = await walk(join(directory, entry.name), next);
+        if (found) return found;
+      } else if (entry.name.toLowerCase() === wanted) {
+        return next;
+      }
+    }
+    return '';
+  }
+  return walk(root, '');
+}

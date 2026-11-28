@@ -7,7 +7,7 @@ import {
   updateMindmapNode, listReferences, importReference, updateReference, deleteReference, getReferenceFile,
   startReferenceExtraction, searchReferences,
 } from './course-store.mjs';
-import { listOutputs, deleteOutput, renameOutput, listTrash, restoreOutput } from './output-library.mjs';
+import { listOutputs, deleteOutput, renameOutput, listTrash, restoreOutput, openOutputInObsidian } from './output-library.mjs';
 
 function fail(status, message) { throw Object.assign(new Error(message), { status }); }
 function json(res, status, value) {
@@ -49,14 +49,18 @@ function body(req) {
 
 async function serveFile(req, res, path, filename) {
   const info = await stat(path);
-  const types = { '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg',
+  const types = {
+    '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg',
     '.wav': 'audio/wav', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
     '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
     '.md': 'text/plain; charset=utf-8', '.tex': 'text/plain; charset=utf-8', '.zip': 'application/zip',
     '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
-  const headers = { 'Content-Type': types[extname(path).toLowerCase()] || 'application/octet-stream',
-    'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
+    '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+  };
+  const headers = {
+    'Content-Type': types[extname(path).toLowerCase()] || 'application/octet-stream',
+    'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff'
+  };
   if (filename) {
     const disposition = /\.(pdf|txt|md|png|jpe?g|webp)$/i.test(filename) ? 'inline' : 'attachment';
     headers['Content-Disposition'] = `${disposition}; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16)}`)}`;
@@ -120,7 +124,7 @@ export async function handleCourseApi(req, res) {
         method(req, 'POST');
         const value = await body(req);
         if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => key !== 'ocr')
-            || value.ocr !== undefined && typeof value.ocr !== 'boolean') fail(400, '正文提取参数无效。');
+          || value.ocr !== undefined && typeof value.ocr !== 'boolean') fail(400, '正文提取参数无效。');
         json(res, 202, await startReferenceExtraction(decode(textMatch[1]), decode(textMatch[2]), value.ocr === true));
         return true;
       }
@@ -157,12 +161,13 @@ export async function handleCourseApi(req, res) {
         return true;
       }
       // 只在 POST 时拦截：GET outputs/rename 仍可能是一个普通文件名，交给下面的文件下载分支。
-      const outputActionMatch = /^\/api\/courses\/([^/]+)\/outputs\/(delete|rename|restore)$/.exec(path);
+      const outputActionMatch = /^\/api\/courses\/([^/]+)\/outputs\/(delete|rename|restore|obsidian)$/.exec(path);
       if (outputActionMatch && req.method === 'POST') {
         const id = decode(outputActionMatch[1]);
         const value = await body(req);
         if (outputActionMatch[2] === 'delete') json(res, 200, await deleteOutput(id, value?.path));
         else if (outputActionMatch[2] === 'restore') json(res, 200, await restoreOutput(id, value?.trashPath, value?.to));
+        else if (outputActionMatch[2] === 'obsidian') json(res, 200, await openOutputInObsidian(id, value?.path));
         else json(res, 200, await renameOutput(id, value?.from, value?.to));
         return true;
       }

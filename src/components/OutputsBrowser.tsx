@@ -4,8 +4,8 @@
 // 这里回答"文件夹里到底有什么"，包括模型用工具直接写、没登记进 JSON 的文件。
 // 重命名与删除都以文件系统为准，删除是软删除（服务端移到 outputs/.trash）。
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FileText, FileImage, FileVideo, FileCode2, FileIcon, FolderOpen, LoaderCircle, Pencil, RefreshCw, RotateCcw, Trash2, X, Check } from 'lucide-react';
-import { deleteOutput, listOutputs, listTrash, outputDownloadUrl, renameOutput, restoreOutput, type OutputFile, type TrashFile } from '../lib/storage';
+import { BookMarked, Check, FileCode2, FileIcon, FileImage, FileText, FileVideo, FolderOpen, LoaderCircle, Pencil, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
+import { deleteOutput, listOutputs, listTrash, openOutputInObsidian, outputDownloadUrl, renameOutput, restoreOutput, type OutputFile, type TrashFile } from '../lib/storage';
 
 const kindMeta: Record<OutputFile['kind'], { label: string; icon: typeof FileText }> = {
   markdown: { label: '笔记', icon: FileText },
@@ -75,6 +75,18 @@ export default function OutputsBrowser({ courseId }: { courseId: string }) {
     [files, filter],
   );
 
+  // 一键进 Obsidian：Vault 里已有同名笔记就只打开，不重复存一份。
+  async function openInObsidian(file: OutputFile) {
+    setPending(file.path); setError(''); setNote('');
+    try {
+      const result = await openOutputInObsidian(courseId, file.path);
+      if (result.opened) setNote(result.message);
+      else setError(result.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '打开 Obsidian 失败。');
+    } finally { setPending(''); }
+  }
+
   async function restore(file: TrashFile) {
     setPending(file.trashPath); setError(''); setNote('');
     try {
@@ -121,7 +133,7 @@ export default function OutputsBrowser({ courseId }: { courseId: string }) {
         <RefreshCw size={14} className={loading ? 'spin' : ''}/>
       </button>
     </summary>
-    <p className="outputs-hint">这里列出课程 <code>outputs/</code> 目录里的全部文件，包括直接写盘的产物。删除会移到 <code>outputs/.trash</code>，可以手动找回。</p>
+    <p className="outputs-hint">这里列出课程 <code>outputs/</code> 目录里的全部文件，包括直接写盘的产物。笔记行的书本图标就是「在 Obsidian 中打开」：会把 Markdown 送进 Vault 并让 Obsidian 打开它（Vault 里已有同名笔记时直接打开那一份）。删除会移到 <code>outputs/.trash</code>，可以一键恢复。</p>
     <div className="outputs-filters">
       {filters.map(item => <button key={item.id} type="button" className={filter === item.id ? 'active' : ''} onClick={() => setFilter(item.id)}>{item.label}</button>)}
     </div>
@@ -153,8 +165,9 @@ export default function OutputsBrowser({ courseId }: { courseId: string }) {
                 {pending === file.path ? <LoaderCircle size={14} className="spin"/> : <Check size={14}/>}
               </button>
               <button type="button" className="text-button" aria-label="取消重命名" onClick={() => setEditing('')}><X size={14}/></button>
-            </> : <>
-              <button type="button" className="text-button" aria-label={`重命名 ${file.name}`} onClick={() => { setEditing(file.path); setDraft(file.name); }}>
+            </> : <>              {file.kind === 'markdown' && <button type="button" className="text-button" title="在 Obsidian 中打开" aria-label={`在 Obsidian 中打开 ${file.name}`} disabled={pending === file.path} onClick={() => void openInObsidian(file)}>
+                {pending === file.path ? <LoaderCircle size={14} className="spin"/> : <BookMarked size={14}/>}
+              </button>}              <button type="button" className="text-button" aria-label={`重命名 ${file.name}`} onClick={() => { setEditing(file.path); setDraft(file.name); }}>
                 <Pencil size={14}/>
               </button>
               <button type="button" className="text-button" aria-label={`删除 ${file.name}`} disabled={pending === file.path} onClick={() => void remove(file)}>

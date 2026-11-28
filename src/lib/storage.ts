@@ -142,6 +142,19 @@ export function restoreOutput(courseId: string, trashPath: string): Promise<{ pa
   return getJson(`${coursePath(courseId)}/outputs/restore`, { method: 'POST', ...jsonBody({ trashPath }) });
 }
 
+// 把 Markdown 送进 Vault 并让 Obsidian 打开；Vault 里已有同名笔记时直接打开那一份。
+export interface ObsidianOpenResult {
+  vaultPath: string;
+  relative: string;
+  copied: boolean;
+  opened: boolean;
+  message: string;
+}
+
+export function openOutputInObsidian(courseId: string, path: string): Promise<ObsidianOpenResult> {
+  return getJson(`${coursePath(courseId)}/outputs/obsidian`, { method: 'POST', ...jsonBody({ path }) });
+}
+
 export function listConversations(courseId: string): Promise<ConversationInfo[]> {
   return getJson(`${coursePath(courseId)}/conversations`);
 }

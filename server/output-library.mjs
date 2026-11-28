@@ -6,9 +6,10 @@
 //
 // 安全边界：所有路径都被限制在 <courseDir>/outputs 内，且只接受用 / 分隔的相对路径。
 // 删除一律软删除到 outputs/.trash/<时间戳>/，不直接 unlink。
-import { readdir, stat, mkdir, rename } from 'node:fs/promises';
+import { readdir, stat, mkdir, rename, readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep, isAbsolute } from 'node:path';
-import { getCoursePaths } from './course-store.mjs';
+import { getCoursePaths, getStorageInfo, listCourses } from './course-store.mjs';
+import { findVaultNote, openVaultNote, writeVaultNote, obsidianSubdir } from './obsidian-tools.mjs';
 
 // 内部目录：编译/解析缓存与回收站本身不出现在资料库列表里。
 const HIDDEN_DIRS = new Set(['.build', '.rag', '.trash']);
@@ -164,6 +165,43 @@ export async function restoreOutput(courseId, trashPath, toPath) {
   await mkdir(resolve(target, '..'), { recursive: true });
   await rename(source, target);
   return { path: targetRelative, from: `.trash/${trashRelative}` };
+}
+
+// 资料库里的 Markdown 一键进 Obsidian：
+//   - Vault 里已有同名笔记就直接打开，避免同一篇文章存两份；
+//   - 没有就复制到 <Vault>/VeryMath/<课程>/notes/ 再打开。
+// 打开失败不算错误：文件已经可用，只是 Obsidian 没运行或没启用 CLI。
+function safeSegment(value) {
+  return String(value || '').replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+}
+
+export async function openOutputInObsidian(courseId, relativePath) {
+  const relative = normalizeRelative(relativePath);
+  if (!/\.md$/i.test(relative)) fail(400, '只有 Markdown 笔记可以在 Obsidian 中打开。');
+  const root = await outputsRoot(courseId);
+  const source = resolve(root, relative);
+  if (!inside(root, source)) fail(400, '文件路径不正确。');
+  let info;
+  try { info = await stat(source); } catch { fail(404, '这个文件已经不存在了。'); }
+  if (!info.isFile()) fail(400, '只能打开文件。');
+
+  const { settings } = await getStorageInfo();
+  const vaultPath = settings.agent?.obsidianVault || '';
+  if (!vaultPath) fail(400, '尚未绑定 Obsidian Vault。请到「工作区设置 → Obsidian 笔记」填写 Vault 目录。');
+
+  const fileName = relative.split('/').at(-1);
+  const existing = await findVaultNote(vaultPath, fileName);
+  if (existing) {
+    const opened = await openVaultNote(vaultPath, existing);
+    return { vaultPath, relative: `${obsidianSubdir}/${existing}`, copied: false, ...opened };
+  }
+
+  const content = await readFile(source, 'utf8');
+  const course = (await listCourses()).find(item => item.id === courseId);
+  const folder = safeSegment(course?.title) || '课程';
+  const vaultRelative = await writeVaultNote(vaultPath, `${folder}/notes/${fileName}`, content);
+  const opened = await openVaultNote(vaultPath, `${folder}/notes/${fileName}`);
+  return { vaultPath, relative: vaultRelative, copied: true, ...opened };
 }
 
 export async function renameOutput(courseId, fromPath, toPath) {
