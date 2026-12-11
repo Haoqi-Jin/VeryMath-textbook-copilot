@@ -123,6 +123,11 @@ export function renameOutput(courseId: string, from: string, to: string): Promis
   return getJson(`${coursePath(courseId)}/outputs/rename`, { method: 'POST', ...jsonBody({ from, to }) });
 }
 
+// 整理产物：把一个产物的图片、源文件与中间文件收进它自己的文件夹。
+export function organizeOutputs(courseId: string): Promise<{ notes: number; slides: number; videos: number; moved: number; journal: string }> {
+  return getJson(`${coursePath(courseId)}/outputs/organize`, { method: 'POST', ...jsonBody({}) });
+}
+
 export function outputDownloadUrl(courseId: string, path: string): string {
   return `${coursePath(courseId)}/outputs/${path.split('/').map(encodeURIComponent).join('/')}`;
 }

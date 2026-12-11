@@ -5,7 +5,7 @@
 // 重命名与删除都以文件系统为准，删除是软删除（服务端移到 outputs/.trash）。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookMarked, Check, FileCode2, FileIcon, FileImage, FileText, FileVideo, FolderOpen, LoaderCircle, Pencil, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
-import { deleteOutput, listOutputs, listTrash, openOutputInObsidian, outputDownloadUrl, renameOutput, restoreOutput, type OutputFile, type TrashFile } from '../lib/storage';
+import { deleteOutput, listOutputs, listTrash, openOutputInObsidian, organizeOutputs, outputDownloadUrl, renameOutput, restoreOutput, type OutputFile, type TrashFile } from '../lib/storage';
 
 const kindMeta: Record<OutputFile['kind'], { label: string; icon: typeof FileText }> = {
   markdown: { label: '笔记', icon: FileText },
@@ -75,6 +75,20 @@ export default function OutputsBrowser({ courseId }: { courseId: string }) {
     [files, filter],
   );
 
+  // 一键整理：图片跟着笔记进同一个文件夹，课件中间文件收进 .build/。
+  async function organize() {
+    setPending('organize'); setError(''); setNote('');
+    try {
+      const report = await organizeOutputs(courseId);
+      setNote(report.moved
+        ? `已整理 ${report.moved} 个文件：笔记 ${report.notes} 组、课件 ${report.slides} 组、视频 ${report.videos} 组。`
+        : '产物已经是整理好的结构，没有需要移动的文件。');
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '整理产物失败。');
+    } finally { setPending(''); }
+  }
+
   // 一键进 Obsidian：Vault 里已有同名笔记就只打开，不重复存一份。
   async function openInObsidian(file: OutputFile) {
     setPending(file.path); setError(''); setNote('');
@@ -129,6 +143,9 @@ export default function OutputsBrowser({ courseId }: { courseId: string }) {
   return <details className="outputs-browser">
     <summary>
       <FolderOpen size={16}/>产物文件<span>{files.length ? `${files.length} 个文件` : '空'}</span>
+      <button type="button" className="text-button" aria-label="整理产物目录" disabled={pending === 'organize'} onClick={event => { event.preventDefault(); void organize(); }}>
+        {pending === 'organize' ? <LoaderCircle size={14} className="spin"/> : <FolderOpen size={14}/>}整理
+      </button>
       <button type="button" className="text-button" aria-label="刷新产物列表" onClick={event => { event.preventDefault(); void refresh(); }}>
         <RefreshCw size={14} className={loading ? 'spin' : ''}/>
       </button>

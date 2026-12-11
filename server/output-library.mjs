@@ -7,6 +7,7 @@
 // 安全边界：所有路径都被限制在 <courseDir>/outputs 内，且只接受用 / 分隔的相对路径。
 // 删除一律软删除到 outputs/.trash/<时间戳>/，不直接 unlink。
 import { readdir, stat, mkdir, rename, readFile } from 'node:fs/promises';
+import { organizeOutputs } from './output-bundles.mjs';
 import { extname, join, resolve, sep, isAbsolute } from 'node:path';
 import { getCoursePaths, getStorageInfo, listCourses } from './course-store.mjs';
 import { findVaultNote, openVaultNote, writeVaultNote, obsidianSubdir } from './obsidian-tools.mjs';
@@ -40,6 +41,11 @@ async function outputsRoot(courseId) {
   const { outputsDir } = await getCoursePaths(courseId);
   await mkdir(outputsDir, { recursive: true });
   return outputsDir;
+}
+
+// 把一个产物的图片、源文件与中间文件收进它自己的文件夹；动作写进 .build/organize/ 记录。
+export async function organizeCourseOutputs(courseId) {
+  return organizeOutputs(await outputsRoot(courseId));
 }
 
 function kindOf(name) {
