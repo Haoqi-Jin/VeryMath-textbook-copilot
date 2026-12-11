@@ -474,9 +474,22 @@ export async function startReferenceExtraction(id, referenceId, ocr = false) {
         if (!signal.aborted) await serial(id, async () => {
           if (signal.aborted) return;
           const current = await referenceRecord(record, referenceId);
+          const previous = current.metadata.textIndex || {};
+          // 重试失败不该毁掉已有的可用结果：只要上一轮成功过且 text.json 还在，
+          // 就保持 ready，把这次失败写成附注，避免界面显示「失败」而检索其实可用。
+          const existing = await readJson(resolve(current.path, 'text.json')).catch(() => null);
+          const message = String(error.message || '提取失败').slice(0, 600);
+          const keepReady = previous.status === 'ready' && Array.isArray(existing?.pages) && existing.pages.length > 0;
           await writeJson(resolve(current.path, 'metadata.json'), {
             ...current.metadata,
-            textIndex: { ...current.metadata.textIndex, status: 'error', message: error.message }
+            textIndex: keepReady
+              ? {
+                  ...previous,
+                  status: 'ready',
+                  message: [`本次重新提取失败，仍使用已完成的 ${existing.pages.length} 页结果：${message}`, previous.message || '']
+                    .filter(Boolean).join(' ')
+                }
+              : { ...previous, status: 'error', message }
           });
         }).catch(error => console.error('辅助资料提取结果保存失败：', error.message));
       } finally { if (referenceExtractions.get(key) === job) referenceExtractions.delete(key); }
