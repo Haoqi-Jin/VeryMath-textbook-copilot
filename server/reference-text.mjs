@@ -7,13 +7,59 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { openPromise } from 'yauzl';
 
 const execute = promisify(execFile);
+// 外部程序（pdftoppm / tesseract）在扫描资料里会被并发调用很多次：单次超时按页大小放宽到 5 分钟，
+// 同时限制同时运行的数量，避免整批资料一起把 CPU 占满后互相拖到超时。
+const toolTimeout = Math.max(30_000, Number(process.env.REFERENCE_TOOL_TIMEOUT_MS) || 300_000);
+const toolConcurrency = Math.max(1, Math.min(4, Number(process.env.REFERENCE_TOOL_CONCURRENCY) || 2));
+let freeSlots = toolConcurrency;
+const waiting = [];
+function acquire() {
+  if (freeSlots > 0) { freeSlots -= 1; return Promise.resolve(); }
+  return new Promise(done => waiting.push(done));
+}
+function release() {
+  const next = waiting.shift();
+  if (next) next();
+  else freeSlots += 1;
+}
 async function command(name, args, signal) {
-  try { return (await execute(name, args, { signal, timeout: 120000, maxBuffer: 32 * 1024 * 1024 })).stdout; }
-  catch (error) {
+  await acquire();
+  const started = Date.now();
+  try {
+    return (await execute(name, args, { signal, timeout: toolTimeout, maxBuffer: 32 * 1024 * 1024 })).stdout;
+  } catch (error) {
     if (error.code === 'ENOENT') throw new Error(`缺少 ${name} 程序，请安装后重新提取。`);
-    if (signal.aborted) throw signal.reason;
-    throw new Error(`${name} 处理失败：${String(error.stderr || error.message).slice(0, 400)}`);
+    if (signal?.aborted) throw signal.reason;
+    // 诊断信息要留下「为什么失败」：被杀（超时）、退出码、stderr，都写进错误并落日志，
+    // 以前只留一句 Command failed，事后完全查不出原因。
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    const reasons = [];
+    if (error.killed) reasons.push(`运行 ${seconds} 秒后被终止（超时上限 ${Math.round(toolTimeout / 1000)} 秒）`);
+    else if (typeof error.code === 'number') reasons.push(`退出码 ${error.code}`);
+    if (error.signal) reasons.push(`信号 ${error.signal}`);
+    const stderr = String(error.stderr || '').trim();
+    if (stderr) reasons.push(stderr.slice(0, 300));
+    const detail = `${name} 处理失败：${reasons.join('；') || error.message}`;
+    console.error(`[reference-text] ${detail}｜参数 ${args.join(' ')}`);
+    throw new Error(detail);
+  } finally {
+    release();
   }
+}
+// 单页的渲染与识别偶发失败（瞬时占用、杀毒软件锁文件），重试一次往往就过；
+// 中止信号优先，不要在用户取消后再重试。
+async function attempt(times, action) {
+  let lastError;
+  for (let index = 0; index < times; index += 1) {
+    try {
+      return await action(index);
+    } catch (error) {
+      lastError = error;
+      if (index + 1 >= times) break;
+      await new Promise(done => setTimeout(done, 600 * (index + 1)));
+    }
+  }
+  throw lastError;
 }
 function xmlText(xml) {
   return [...xml.matchAll(/<(?:w|a):t(?:\s[^>]*)?>([\s\S]*?)<\/(?:w|a):t>/g)].map(match => match[1]
@@ -74,6 +120,8 @@ function toolCandidates(name) {
 }
 
 let tesseractStatus;
+let tesseractProbe;
+let pdftoppmProbe;
 // 中文语言包不写进 Tesseract 安装目录（Program Files 需要管理员权限），改用 --tessdata-dir 指向这里。
 // Windows 上优先 ProgramData：那是纯 ASCII 路径，而 Tesseract 5 的 MinGW 构建遇到中文路径会报
 // “Cannot convert character sequence”，用户目录带中文名时只能靠这一份。
@@ -97,8 +145,7 @@ async function listLanguages(executable, tessdataDir, signal) {
 
 // 探测一次并缓存：可用时返回 { path, language, tessdataDir, message }，不可用返回 null。
 // 优先用系统自带语言数据；系统缺少中文时退到个人/共享目录里的语言包。
-async function detectTesseract(signal) {
-  if (tesseractStatus !== undefined) return tesseractStatus;
+async function probeTesseract(signal) {
   const extras = extraTessdataDirs();
   const hasChinese = language => language === 'chi_sim' || language === 'chi_tra';
   for (const candidate of toolCandidates('tesseract')) {
@@ -133,19 +180,32 @@ async function detectTesseract(signal) {
   return null;
 }
 
+// 缓存「探测过程」而不只是结果：并发页面会同时触发探测，缓存 Promise 才保证只探一次，
+// 也避免后到的调用方读到还没写入的空结果（以前这里会误报「缺少 pdftoppm 程序」）。
+async function detectTesseract(signal) {
+  if (tesseractStatus !== undefined) return tesseractStatus;
+  tesseractProbe ||= probeTesseract(signal).catch(error => {
+    tesseractProbe = undefined;
+    throw error;
+  });
+  return tesseractProbe;
+}
+
 // pdftoppm 同样常见于 PATH 之外（例如 MiKTeX 或 Homebrew 自己的 bin 目录）。
 let pdftoppmPath;
 async function detectPdftoppm() {
-  if (pdftoppmPath !== undefined) return pdftoppmPath;
-  pdftoppmPath = '';
-  for (const candidate of toolCandidates('pdftoppm')) {
-    try {
-      await command(candidate, ['-v']);
-      pdftoppmPath = candidate;
-      break;
-    } catch { /* 换下一个候选位置继续找。 */ }
-  }
-  return pdftoppmPath;
+  pdftoppmProbe ||= (async () => {
+    for (const candidate of toolCandidates('pdftoppm')) {
+      try {
+        await command(candidate, ['-v']);
+        pdftoppmPath = candidate;
+        return candidate;
+      } catch { /* 换下一个候选位置继续找。 */ }
+    }
+    pdftoppmPath = '';
+    return '';
+  })();
+  return pdftoppmProbe;
 }
 
 // ---- 多模态转写（视觉模型）----
@@ -328,10 +388,12 @@ export async function extractReferenceText({ path, format, ocr, signal, onProgre
                   const raster = await detectPdftoppm();
                   if (!raster) throw new Error('缺少 pdftoppm 程序，无法把扫描页转成图片后识别。');
                   const image = join(temporary, `page-${number}-ocr`);
-                  await command(raster, ['-f', String(number), '-l', String(number), '-singlefile', '-scale-to', '2200', '-png', path, image], signal);
                   const ocrArgs = [image + '.png', 'stdout', '-l', language.language];
                   if (language.tessdataDir) ocrArgs.push('--tessdata-dir', language.tessdataDir);
-                  recognized = (await command(language.path, ocrArgs, signal)).trim();
+                  recognized = await attempt(2, async () => {
+                    await command(raster, ['-f', String(number), '-l', String(number), '-singlefile', '-scale-to', '2200', '-png', path, image], signal);
+                    return (await command(language.path, ocrArgs, signal)).trim();
+                  });
                   if (recognized) source = 'ocr';
                 }
               }
@@ -341,7 +403,7 @@ export async function extractReferenceText({ path, format, ocr, signal, onProgre
           }
           results[index] = { page: number, text, source };
           page.cleanup();
-          onProgress(index + 1, pdf.numPages);
+          onProgress?.(index + 1, pdf.numPages);
         }
       };
       await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pdf.numPages) }, () => worker()));
