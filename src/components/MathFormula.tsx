@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, Copy } from 'lucide-react';
 import type { Element, Root, RootContent } from 'hast';
+import { copyText, selectText } from '../lib/clipboard';
 
 export function mathText(node: RootContent): string {
   return node.type === 'text' ? node.value : 'children' in node ? node.children.map(mathText).join('') : '';
@@ -41,19 +42,20 @@ function CopyLatex({ source }: { source: string }) {
     const timer = window.setTimeout(() => setState('idle'), 2000);
     return () => window.clearTimeout(timer);
   }, [state]);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(source);
+  async function copy(button: HTMLElement) {
+    if (await copyText(source)) {
       setState('copied');
-    } catch {
-      setState('error');
+      return;
     }
+    // 两条复制通道都失败时，直接选中代码，用户按 Ctrl+C 即可。
+    selectText(button.closest('.latex-code-block, .math-source-panel'));
+    setState('error');
   }
   return <span className="latex-copy">
-    <button type="button" className="latex-action" onClick={event => { event.stopPropagation(); void copy(); }} aria-label="复制 LaTeX 代码">
+    <button type="button" className="latex-action" onClick={event => { event.stopPropagation(); void copy(event.currentTarget); }} aria-label="复制 LaTeX 代码">
       {state === 'copied' ? <Check size={13}/> : <Copy size={13}/>}<span aria-live="polite">{state === 'copied' ? '已复制' : '复制代码'}</span>
     </button>
-    {state === 'error' && <span className="latex-copy-error" role="status">复制失败，请展开并选中代码复制。</span>}
+    {state === 'error' && <span className="latex-copy-error" role="status">复制未成功，代码已选中，按 Ctrl+C 复制。</span>}
   </span>;
 }
 
