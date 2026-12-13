@@ -443,7 +443,7 @@ textarea {
 }
 
 .app-header .copilot-header .context-card {
-   padding: 2px 7px
+   display: none
 }
 
 .app-header .copilot-header .context-card>div>span {
