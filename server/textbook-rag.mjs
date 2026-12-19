@@ -13,12 +13,13 @@ import { fileURLToPath } from 'node:url';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { ECNU_BASE as EMBED_BASE, resolveEcnuKey } from './ecnu-key.mjs';
 import { transcribePdfPage } from './reference-text.mjs';
+import { looksGarbledPage } from '../shared/text-layer.mjs';
 
-// 教材这一页要不要转写：只看「文字层几乎为空」（扫描页 / 纯图片页）。
+// 教材这一页要不要转写：文字层几乎为空（扫描页 / 纯图片页），或整页是字体缺映射造成的乱码。
 // 不能照搬辅助资料里「中文占比过低」那条规则——数学教材的公式页、英文教材的整本书
 // 中文占比都低，却都有完好的文字层，照搬会把整本书送去 OCR、白花时间和 credits。
 function needsPageTranscription(text) {
-  return String(text || '').replace(/\s/g, '').length < 30;
+  return String(text || '').replace(/\s/g, '').length < 30 || looksGarbledPage(text);
 }
 
 const EMBED_MODEL = 'ecnu-embedding-small';
@@ -94,7 +95,7 @@ export async function embedMany(texts, apiKey, onBatch) {
 // 实现集中在 ecnu-key.mjs，语音与重排序模块共用同一套逻辑。
 async function resolveApiKey() { return resolveEcnuKey(); }
 
-// 抽整本教材每页文字。文字层为空或中文占比过低的页（扫描页、图片页）本身没有可用文字，
+// 抽整本教材每页文字。文字层为空或整页乱码的页本身没有可用文字，
 // 打开 ocr 后交给视觉模型转写（失败回退本地 Tesseract），结果按页缓存在 ocrCacheDir，
 // 这样重建索引不会重复计费；引用语义与「辅助资料」的提取完全一致。
 export async function extractPages({ pdfPath, onPage, ocr = false, apiKey = null, ocrCacheDir = '', signal }) {
@@ -169,7 +170,12 @@ export async function buildIndex({ pdfPath, outFile, apiKey, onProgress, ocr = t
   await mkdir(resolve(outFile, '..'), { recursive: true, mode: 0o700 });
   await writeFile(outFile, JSON.stringify({
     model: apiKey ? EMBED_MODEL : 'keyword', dim: apiKey ? EMBED_DIM : 0, builtAt: new Date().toISOString(),
-    pages: pages.map((p, i) => ({ page: p.page, label: p.label, text: p.text, textless: !p.text.trim(), source: p.source, ...(p.ocrTried ? { ocrTried: true } : {}), vector: vectors[i] ?? null })),
+    pages: pages.map((p, i) => ({
+      page: p.page, label: p.label, text: p.text,
+      // 转写失败后仍是空的或乱码的页：没有可用文字，检索时排除。
+      textless: !p.text.trim() || needsPageTranscription(p.text),
+      source: p.source, ...(p.ocrTried ? { ocrTried: true } : {}), vector: vectors[i] ?? null,
+    })),
   }), 'utf8');
   return pages.length;
 }
@@ -242,11 +248,21 @@ function cjkTokens(query) {
 
 function keywordFallback(index, query) {
   const tokens = cjkTokens(query).map(t => t.toLowerCase());
-  return index.pages.map(p => {
+  return index.pages.filter(p => !p.textless && !looksGarbledPage(p.text)).map(p => {
     const hay = p.text.toLowerCase();
     const hits = tokens.filter(t => hay.includes(t)).length;
     return { ...p, _score: hits, _hitTokens: hits };
   }).filter(p => p._score > 0).sort((a, b) => b._score - a._score);
+}
+
+// 索引质量：整本文字层大面积乱码时语义检索不可靠，调用方应先看这里，改用逐页读取。
+export async function inspectTextbookIndex(indexFile) {
+  let index;
+  try { index = JSON.parse(await readFile(indexFile, 'utf8')); }
+  catch { return { missing: true, pages: 0, garbled: 0, garbledRatio: 0 }; }
+  const pages = Array.isArray(index.pages) ? index.pages : [];
+  const garbled = pages.filter(page => !page.textless && looksGarbledPage(page.text)).length;
+  return { missing: false, pages: pages.length, garbled, garbledRatio: pages.length ? garbled / pages.length : 0 };
 }
 
 // 检索：读索引（不存在则抛 isMissing），返回 topK 页
@@ -269,7 +285,7 @@ export async function searchIndex({ indexFile, query, apiKey, topK = 6 }) {
   let ranked;
   if (qv && index.pages.some(p => Array.isArray(p.vector))) {
     ranked = index.pages
-      .filter(p => Array.isArray(p.vector) && !p.textless)
+      .filter(p => Array.isArray(p.vector) && !p.textless && !looksGarbledPage(p.text))
       .map(p => ({ page: p.page, label: p.label, text: p.text, textless: false, resemblance: cosine(qv, p.vector) }))
       .sort((a, b) => b.resemblance - a.resemblance)
       .slice(0, topK);

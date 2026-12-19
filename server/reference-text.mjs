@@ -355,6 +355,34 @@ export async function transcribePdfPage({ pdfPath, page, apiKey, signal }) {
   }
 }
 
+// 转写一张图片（选区截图、辅助资料里的图片）：视觉模型优先，失败回退本地 Tesseract。
+// 返回 { text, source: 'vl' | 'ocr' | '', notes, blank }。
+export async function transcribeImageFile({ imagePath, apiKey, signal }) {
+  const notes = [];
+  let text = '';
+  let source = '';
+  let blank = false;
+  if (apiKey) {
+    const vl = await transcribeImageWithVL(imagePath, apiKey, signal);
+    if (vl?.text) { text = vl.text; source = 'vl'; }
+    else if (vl?.blank) { blank = true; notes.push('图片看起来是空白，没有可识别的文字。'); }
+    else if (vl?.error) notes.push(`视觉模型转写不可用，已回退本地 OCR：${vl.error}`);
+  }
+  if (!text && !blank) {
+    const tesseract = await detectTesseract(signal);
+    if (tesseract?.language) {
+      const args = [imagePath, 'stdout', '-l', tesseract.language];
+      if (tesseract.tessdataDir) args.push('--tessdata-dir', tesseract.tessdataDir);
+      text = (await command(tesseract.path, args, signal)).trim();
+      if (text) source = 'ocr';
+      if (tesseract.message) notes.push(tesseract.message);
+    } else {
+      notes.push('视觉模型不可用，且本地没有可用的 Tesseract 与语言数据，未能识别图片中的文字。');
+    }
+  }
+  return { text, source, notes, blank };
+}
+
 export async function extractReferenceText({ path, format, ocr, signal, onProgress }) {
   const pages = [];
   const warnings = [];
@@ -447,27 +475,10 @@ export async function extractReferenceText({ path, format, ocr, signal, onProgre
     }
   } else if (['png', 'jpg', 'jpeg', 'webp'].includes(format)) {
     if (ocr) {
-      let text = '';
-      let source = 'ocr';
-      const apiKey = await resolveReferenceApiKey();
-      if (apiKey) {
-        const vl = await transcribeImageWithVL(path, apiKey, signal);
-        if (vl?.text) { text = vl.text; source = 'vl'; }
-        else if (vl?.error) warnings.push(`视觉模型转写不可用，已回退本地 OCR：${vl.error}`);
-      }
-      if (!text) {
-        const tesseract = await detectTesseract(signal);
-        if (tesseract?.language) {
-          const args = [path, 'stdout', '-l', tesseract.language];
-          if (tesseract.tessdataDir) args.push('--tessdata-dir', tesseract.tessdataDir);
-          text = (await command(tesseract.path, args, signal)).trim();
-          if (tesseract.message) warnings.push(tesseract.message);
-        } else {
-          warnings.push('视觉模型不可用，且本地没有可用的 Tesseract 与语言数据，未能识别图片中的文字。');
-        }
-      }
-      add({ page: 1, text, source }, 1);
-      if (!text) warnings.push('图片中未识别到文字。');
+      const result = await transcribeImageFile({ imagePath: path, apiKey: await resolveReferenceApiKey(), signal });
+      warnings.push(...result.notes);
+      add({ page: 1, text: result.text, source: result.source || 'ocr' }, 1);
+      if (!result.text && !result.blank) warnings.push('图片中未识别到文字。');
     } else { needsOcr = true; add({ page: 1, text: '', source: 'text' }, 1); }
   }
   signal.throwIfAborted();

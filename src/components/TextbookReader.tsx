@@ -6,6 +6,9 @@ import { EventBus, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.m
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import 'pdfjs-dist/web/pdf_viewer.css';
 import type { Book, Chapter } from '../lib/types';
+import { createPromptImage } from '../lib/image-attachments';
+import { ocrImage } from '../lib/storage';
+import { looksGarbledPage, looksGarbledSelection } from '../../shared/text-layer.mjs';
 import { useHeaderSlot, useWideHeader } from '../lib/useHeaderSlot';
 import ThemePicker from './ThemePicker';
 import './textbook-reader.css';
@@ -93,7 +96,10 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
   const [captureFrom, setCaptureFrom] = useState(String(page));
   const [captureTo, setCaptureTo] = useState(String(page));
   const captureMenu = useRef<HTMLDivElement>(null);
+  const selectionOcr = useRef({ token: 0, key: '' });
   const pdf = documentState?.url === book.url ? documentState.pdf : null;
+  const pdfRef = useRef<PDFDocumentProxy | null>(null);
+  pdfRef.current = pdf;
   const totalPages = pdf?.numPages ?? book.totalPages;
   const currentPage = Math.max(1, Math.min(page, totalPages ?? page));
   const readerNotice = pageErrors[currentPage] || textNote;
@@ -242,12 +248,20 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
   useEffect(() => {
     let cancelled = false;
     setTextNote('');
+    selectionOcr.current.token += 1;
+    selectionOcr.current.key = '';
     callbacks.current.onTextChange(book.id, currentPage, '');
     if (pdf) void pdf.getPage(currentPage).then(pdfPage => pdfPage.getTextContent()).then(content => {
       if (cancelled) return;
       const text = content.items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : '') : '').join('').trim();
-      callbacks.current.onTextChange(book.id, currentPage, text);
-      if (!text) setTextNote('这一页没有可选文字，可在 Copilot 中用“指定页码”处理扫描教材。');
+      if (looksGarbledPage(text)) {
+        // 字体缺少映射时抽出的是一段乱码，宁可不给，也别把乱码当页内文字发给 Copilot。
+        callbacks.current.onTextChange(book.id, currentPage, '');
+        setTextNote('这一页的文字层是乱码（字体缺少字符映射）；选中文字时会自动识别选区，也可用相机把本页截成图片。');
+      } else {
+        callbacks.current.onTextChange(book.id, currentPage, text);
+        if (!text) setTextNote('这一页没有可选文字，可在 Copilot 中用“指定页码”处理扫描教材。');
+      }
     }).catch(() => {
       if (!cancelled) setTextNote('这一页的文字暂时无法提取，仍可阅读原文。');
     });
@@ -281,16 +295,50 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
     const selection = window.getSelection();
     const paper = pagesRef.current;
     if (!selection || !paper) return;
-    if (paper.contains(selection.anchorNode) && paper.contains(selection.focusNode)) {
-      const range = selection.rangeCount ? selection.getRangeAt(0) : null;
-      const sourcePage = (node: Node) => {
-        const element = node instanceof Element ? node : node.parentElement;
-        return Number(element?.closest('[data-page-number]')?.getAttribute('data-page-number'));
-      };
-      const start = range ? sourcePage(range.startContainer) : 0;
-      const end = range ? sourcePage(range.endContainer) : 0;
-      callbacks.current.onSelectionChange(selection.toString().trim(), start && end ? { start, end } : undefined);
+    if (!(paper.contains(selection.anchorNode) && paper.contains(selection.focusNode))) return;
+    const text = selection.toString().trim();
+    if (!text) return;
+    const range = selection.rangeCount ? selection.getRangeAt(0) : null;
+    const sourcePage = (node: Node) => {
+      const element = node instanceof Element ? node : node.parentElement;
+      return Number(element?.closest('[data-page-number]')?.getAttribute('data-page-number'));
+    };
+    const start = range ? sourcePage(range.startContainer) : 0;
+    const end = range ? sourcePage(range.endContainer) : 0;
+    const pages = start && end ? { start, end } : undefined;
+    if (!looksGarbledSelection(text)) {
+      selectionOcr.current.key = '';
+      selectionOcr.current.token += 1;
+      callbacks.current.onSelectionChange(text, pages);
+      return;
     }
+    // 文字层乱码：不能把乱码当“本轮选文”发给 Copilot，改为识别选区截图。
+    if (!range || !pdfRef.current) {
+      selectionOcr.current.key = '';
+      selectionOcr.current.token += 1;
+      callbacks.current.onSelectionChange('', pages);
+      setTextNote('这一页的文字层是乱码，未能读取选区；可用相机把本页截成图片。');
+      return;
+    }
+    const key = `${start}-${end}-${text}`;
+    if (selectionOcr.current.key === key) return;
+    selectionOcr.current.key = key;
+    const token = ++selectionOcr.current.token;
+    callbacks.current.onSelectionChange('', pages);
+    setTextNote('这一页的文字层是乱码，正在识别选中的文字…');
+    void transcribeSelection(range.cloneRange(), start, end).then(recognized => {
+      if (selectionOcr.current.token !== token) return;
+      if (recognized) {
+        callbacks.current.onSelectionChange(recognized, pages);
+        setTextNote('已识别选中的文字（这一页文字层是乱码）。');
+      } else {
+        setTextNote('这一页的文字层是乱码，选区没有识别出文字；可用相机把本页截成图片加入提问。');
+      }
+    }).catch(() => {
+      if (selectionOcr.current.token !== token) return;
+      selectionOcr.current.key = '';
+      setTextNote('选区文字识别失败；可用相机把本页截成图片加入提问。');
+    });
   }
 
   useEffect(() => {
@@ -322,6 +370,85 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
     if (!context) return null;
     await page.render({ canvasContext: context, viewport, canvas }).promise;
     return await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+  }
+
+  // 文字层乱码页的选文：重新渲染当前页高清图，只裁出选区里的行，拼成一张图交给本机识别。
+  async function transcribeSelection(range: Range, start: number, end: number): Promise<string> {
+    const documentPdf = pdfRef.current;
+    if (!documentPdf) return '';
+    const rects = Array.from(range.getClientRects()).filter(rect => rect.width > 1 && rect.height > 1);
+    if (!rects.length) return '';
+    const parts: string[] = [];
+    for (let number = start; number <= end; number++) {
+      const pageElement = pagesRef.current?.querySelector<HTMLElement>(`.page[data-page-number="${number}"]`);
+      if (!pageElement) continue;
+      const pageBox = pageElement.getBoundingClientRect();
+      if (!pageBox.width || !pageBox.height) continue;
+      const pageRects = rects.filter(rect => rect.bottom > pageBox.top + 1 && rect.top < pageBox.bottom - 1
+        && rect.right > pageBox.left + 1 && rect.left < pageBox.right - 1);
+      if (!pageRects.length) continue;
+      const pdfPage = await documentPdf.getPage(number);
+      const base = pdfPage.getViewport({ scale: 1 });
+      const scale = Math.min(2.5, Math.max(1.5, 1400 / Math.max(base.width, base.height)));
+      const viewport = pdfPage.getViewport({ scale });
+      const raster = document.createElement('canvas');
+      raster.width = Math.round(viewport.width);
+      raster.height = Math.round(viewport.height);
+      const rasterContext = raster.getContext('2d');
+      if (!rasterContext) continue;
+      await pdfPage.render({ canvasContext: rasterContext, viewport, canvas: raster }).promise;
+      const pixel = scale * base.width / pageBox.width; // 屏幕 CSS 像素 → 渲染图像素
+      const padX = 4 * pixel;
+      // PDF 文字层常把一行拆成很多个逐字的小矩形；按行并成一条，整行一起识别，
+      // 否则只拿到半行碎片，视觉模型会补出乱句。
+      const bands: { left: number; top: number; right: number; bottom: number }[] = [];
+      for (const rect of pageRects) {
+        const center = (rect.top + rect.bottom) / 2;
+        const band = bands.find(item => {
+          const bandCenter = (item.top + item.bottom) / 2;
+          return Math.abs(bandCenter - center) <= Math.max(rect.height, item.bottom - item.top) * 0.7;
+        });
+        if (band) {
+          band.left = Math.min(band.left, rect.left);
+          band.right = Math.max(band.right, rect.right);
+          band.top = Math.min(band.top, rect.top);
+          band.bottom = Math.max(band.bottom, rect.bottom);
+        } else {
+          bands.push({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+        }
+      }
+      bands.sort((a, b) => a.top - b.top);
+      const strips = bands.map(band => {
+        const padY = Math.max(2, (band.bottom - band.top) * 0.14) * pixel;
+        const left = Math.max(0, Math.floor((band.left - pageBox.left) * pixel - padX));
+        const top = Math.max(0, Math.floor((band.top - pageBox.top) * pixel - padY));
+        const right = Math.min(raster.width, Math.ceil((band.right - pageBox.left) * pixel + padX));
+        const bottom = Math.min(raster.height, Math.ceil((band.bottom - pageBox.top) * pixel + padY));
+        return { left, top, width: right - left, height: bottom - top };
+      }).filter(strip => strip.width > 2 && strip.height > 2);
+      if (!strips.length) continue;
+      const gap = 8;
+      const width = Math.max(...strips.map(strip => strip.width));
+      const height = strips.reduce((sum, strip) => sum + strip.height + gap, 0);
+      const output = document.createElement('canvas');
+      output.width = width;
+      output.height = height;
+      const context = output.getContext('2d');
+      if (!context) continue;
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, width, height);
+      let y = 0;
+      for (const strip of strips) {
+        context.drawImage(raster, strip.left, strip.top, strip.width, strip.height, 0, y, strip.width, strip.height);
+        y += strip.height + gap;
+      }
+      const image = await new Promise<Blob | null>(resolve => output.toBlob(resolve, 'image/png'));
+      if (!image) continue;
+      const promptImage = await createPromptImage(image);
+      const result = await ocrImage({ mimeType: promptImage.mimeType, data: promptImage.data });
+      if (result.text) parts.push(result.text);
+    }
+    return parts.join('\n').trim();
   }
 
   async function capturePages(start: number, end: number) {

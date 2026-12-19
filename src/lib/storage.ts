@@ -58,6 +58,12 @@ export function uploadReference(courseId: string, file: File): Promise<CourseRef
   });
 }
 
+// 把阅读器里的选区截图交给本机服务识别文字（视觉模型优先，失败回退本地 OCR）。
+export interface OcrResult { text: string; source?: string; notes?: string[] }
+export function ocrImage(image: { mimeType: string; data: string }): Promise<OcrResult> {
+  return getJson<OcrResult>('/api/ocr', { method: 'POST', ...jsonBody({ image }) });
+}
+
 export function updateReference(courseId: string, id: string, value: { title: string; description: string }): Promise<CourseReference> {
   return getJson(`${coursePath(courseId)}/references/${encodeURIComponent(id)}`, { method: 'PATCH', ...jsonBody(value) });
 }

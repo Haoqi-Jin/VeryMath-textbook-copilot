@@ -1,8 +1,10 @@
 import { createReadStream } from 'node:fs';
-import { realpath, stat } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
-import { extname, resolve, sep } from 'node:path';
+import { tmpdir } from 'node:os';
+import { extname, join, resolve, sep } from 'node:path';
+import { transcribeImageFile, visionApiKey } from './reference-text.mjs';
 import { codingAgent, getAgentStatus, getSkillAvailability, configureAgent, listModels, probeObsidianStatus } from './agent.mjs';
 export { disposeAgent } from './agent.mjs';
 import { createAccessMiddleware } from './access.mjs';
@@ -239,6 +241,27 @@ async function handleApi(req, res, next) {
   }
   const assetMatch = /^\/api\/pdf-assets\/(cmaps|standard_fonts|wasm)\/([^/]+)$/.exec(pathname);
   if (assetMatch) return servePdfAsset(req, res, assetMatch[1], assetMatch[2]);
+  if (pathname === '/api/ocr') {
+    if (req.method !== 'POST') throw new HttpError(405, '识别文字请使用 POST。');
+    if (!req.headers['content-type']?.includes('application/json')) throw new HttpError(415, '请以 JSON 格式发送请求。');
+    const body = await readBody(req, 6 * 1024 * 1024);
+    const image = body?.image;
+    if (!image || typeof image !== 'object' || !['image/jpeg', 'image/png', 'image/webp'].includes(image.mimeType)
+      || typeof image.data !== 'string' || !image.data || image.data.length > 1_500_000
+      || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(image.data)) {
+      throw new HttpError(400, '图片格式无效或尺寸过大。');
+    }
+    const temporary = await mkdtemp(join(tmpdir(), 'course-ocr-'));
+    try {
+      const extension = image.mimeType === 'image/png' ? 'png' : image.mimeType === 'image/webp' ? 'webp' : 'jpg';
+      const file = join(temporary, `image.${extension}`);
+      await writeFile(file, Buffer.from(image.data, 'base64'));
+      const result = await transcribeImageFile({ imagePath: file, apiKey: await visionApiKey() });
+      return sendJson(res, 200, { text: result.text, source: result.source, notes: result.notes });
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  }
   if (pathname === '/api/agent/run') {
     if (req.method !== 'POST') throw new HttpError(405, '运行 Coding Agent 请使用 POST。');
     if (!req.headers['content-type']?.includes('application/json')) throw new HttpError(415, '请以 JSON 格式发送请求。');
