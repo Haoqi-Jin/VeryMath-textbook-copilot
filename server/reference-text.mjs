@@ -239,6 +239,14 @@ function delay(ms, signal) {
   });
 }
 
+// 视觉模型遇到真正空白的页面，有时不回空串，而是回一句「这张图片是空白页，没有文字…」。
+// 那句话不是正文：辅助资料与教材索引都不该把它存进去，这里识别出来当作「没有文字」。
+function blankPageReply(text) {
+  if (!text || text.length > 500) return false;
+  return /(?:图片|图像|页面|扫描|这页|整页)[^。！？\n]{0,20}(?:空白|空无|没有任何|没有可见|未包含|不含)/.test(text)
+    || /\b(?:completely\s+)?blank\b|\bno (?:visible |readable )?(?:text|content)\b|\bempty page\b/i.test(text);
+}
+
 // 把一张本地 PNG 交给视觉模型转写为 Markdown/LaTeX。失败返回 { error }（由调用方决定是否回落 tesseract）。
 // 429（并发上限）与 5xx 退避重试：本流程并发度贴着账号并发上限，与用户同时提问很容易撞上。
 async function transcribeImageWithVL(imagePath, apiKey, signal, retries = 3) {
@@ -266,7 +274,7 @@ async function transcribeImageWithVL(imagePath, apiKey, signal, retries = 3) {
       if (res.ok) {
         const body = await res.json();
         const text = (body?.choices?.[0]?.message?.content || '').trim();
-        if (text) return { text };
+        if (text) return blankPageReply(text) ? { text: '', blank: true } : { text };
         last = '视觉模型未返回内容';
         continue;
       }
@@ -282,6 +290,69 @@ async function transcribeImageWithVL(imagePath, apiKey, signal, retries = 3) {
     }
   }
   return { error: last };
+}
+
+// 判断一页文字是否需要视觉转写（辅助资料用）：
+// 1) 文字层几乎为空（纯扫描页）；或
+// 2) 文字层存在但中文占比过低——扫描版的隐藏 OCR 层常见此特征（公式乱码、符号堆积）。
+// 教材另有 needsPageTranscription：只看文字层是否为空，数学/英文教材的公式页不能算扫描页。
+export function needsVisionText(text) {
+  const compact = String(text || '').replace(/\s/g, '');
+  if (compact.length < 30) return true;
+  const cjkCount = (compact.match(/[\u4e00-\u9fff]/g) || []).length;
+  return cjkCount / compact.length < VISION_CJK_RATIO;
+}
+
+// 供教材等其它流程复用：解析 ChatECNU key（环境变量优先，其次 auth.json）。
+export async function visionApiKey() { return resolveReferenceApiKey(); }
+
+// 转写一页 PDF 扫描页：优先视觉模型（公式保留为 LaTeX），失败回退本地 Tesseract。
+// 返回 { text, source: 'vl' | 'ocr' | '', notes }；notes 是给用户看的失败/降级说明。
+export async function transcribePdfPage({ pdfPath, page, apiKey, signal }) {
+  const notes = [];
+  let recognized = '';
+  let source = '';
+  let language;
+  let blank = false;
+  const temporary = await mkdtemp(join(tmpdir(), 'course-page-'));
+  try {
+    if (apiKey) {
+      const image = join(temporary, `page-${page}-vl`);
+      const raster = await detectPdftoppm();
+      if (!raster) notes.push(`第 ${page} 页视觉模型不可用：缺少 pdftoppm 程序，无法把页面渲染成图片。`);
+      else try {
+        await command(raster, ['-f', String(page), '-l', String(page), '-singlefile', '-r', '200', '-png', pdfPath, image], signal);
+        const vl = await transcribeImageWithVL(image + '.png', apiKey, signal);
+        if (vl?.text) { recognized = vl.text; source = 'vl'; }
+        else if (vl?.blank) { blank = true; notes.push(`第 ${page} 页看起来是空白页，没有可转写的文字。`); }
+        else if (vl?.error) notes.push(`第 ${page} 页视觉模型不可用，回退本地 OCR：${vl.error}`);
+      } catch (error) {
+        notes.push(`第 ${page} 页视觉模型异常，回退本地 OCR：${String(error.message).slice(0, 160)}`);
+      }
+    }
+    if (!recognized && !blank) {
+      language = await detectTesseract(signal);
+      if (language?.message) notes.push(language.message);
+      if (!language?.language) {
+        notes.push(`第 ${page} 页未能转写：视觉模型不可用，本地也没有可用的 Tesseract 与语言数据。`);
+      } else {
+        const raster = await detectPdftoppm();
+        if (!raster) throw new Error('缺少 pdftoppm 程序，无法把扫描页转成图片后识别。');
+        const image = join(temporary, `page-${page}-ocr`);
+        const ocrArgs = [image + '.png', 'stdout', '-l', language.language];
+        if (language.tessdataDir) ocrArgs.push('--tessdata-dir', language.tessdataDir);
+        recognized = await attempt(2, async () => {
+          await command(raster, ['-f', String(page), '-l', String(page), '-singlefile', '-scale-to', '2200', '-png', pdfPath, image], signal);
+          return (await command(language.path, ocrArgs, signal)).trim();
+        });
+        if (recognized) source = 'ocr';
+      }
+    }
+    if (!recognized && language?.language) notes.push(`第 ${page} 页未识别到文字。`);
+    return { text: recognized, source, notes };
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
 }
 
 export async function extractReferenceText({ path, format, ocr, signal, onProgress }) {
@@ -331,9 +402,7 @@ export async function extractReferenceText({ path, format, ocr, signal, onProgre
     });
     const abort = () => { void loading.destroy().catch(() => { }); };
     signal.addEventListener('abort', abort, { once: true });
-    let language;
     let apiKey;
-    const temporary = await mkdtemp(join(tmpdir(), 'course-reference-'));
     if (ocr) apiKey = await resolveReferenceApiKey();
     try {
       const pdf = await loading.promise;
@@ -355,50 +424,13 @@ export async function extractReferenceText({ path, format, ocr, signal, onProgre
             text = content.items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('').trim();
           } catch (error) { notes.push(`第 ${number} 页文字提取失败：${error.message}`); }
           let source = 'text';
-          // 判断该页是否需要 OCR/视觉转写：
-          // 1) 文字层几乎为空（纯扫描页）；或
-          // 2) 文字层存在但中文占比过低——扫描版的隐藏 OCR 层常见此特征（公式乱码、符号堆积）。
-          const compact = text.replace(/\s/g, '');
-          const cjkCount = (compact.match(/[\u4e00-\u9fff]/g) || []).length;
-          const cjkRatio = compact.length ? cjkCount / compact.length : 0;
-          const needsVision = compact.length < 30 || (compact.length >= 30 && cjkRatio < VISION_CJK_RATIO);
+          const needsVision = needsVisionText(text);
           if (needsVision) {
             if (ocr) {
-              let recognized = '';
-              // 优先用视觉模型转写（公式用 LaTeX，质量更好）
-              if (apiKey) {
-                const image = join(temporary, `page-${number}-vl`);
-                const raster = await detectPdftoppm();
-                if (!raster) notes.push(`第 ${number} 页视觉模型不可用：缺少 pdftoppm 程序，无法把页面渲染成图片。`);
-                else try {
-                  await command(raster, ['-f', String(number), '-l', String(number), '-singlefile', '-r', '200', '-png', path, image], signal);
-                  const vl = await transcribeImageWithVL(image + '.png', apiKey, signal);
-                  if (vl?.text) { recognized = vl.text; source = 'vl'; }
-                  else if (vl?.error) notes.push(`第 ${number} 页视觉模型不可用，回退本地 OCR：${vl.error}`);
-                } catch (error) {
-                  notes.push(`第 ${number} 页视觉模型异常，回退本地 OCR：${String(error.message).slice(0, 160)}`);
-                }
-              }
-              // 回退：本地 tesseract。没装或没有语言数据时只记一条说明，不中断整本提取。
-              if (!recognized) {
-                language ||= await detectTesseract(signal);
-                if (!language?.language) {
-                  notes.push(`第 ${number} 页未能转写：视觉模型不可用，本地也没有可用的 Tesseract 与语言数据。`);
-                } else {
-                  const raster = await detectPdftoppm();
-                  if (!raster) throw new Error('缺少 pdftoppm 程序，无法把扫描页转成图片后识别。');
-                  const image = join(temporary, `page-${number}-ocr`);
-                  const ocrArgs = [image + '.png', 'stdout', '-l', language.language];
-                  if (language.tessdataDir) ocrArgs.push('--tessdata-dir', language.tessdataDir);
-                  recognized = await attempt(2, async () => {
-                    await command(raster, ['-f', String(number), '-l', String(number), '-singlefile', '-scale-to', '2200', '-png', path, image], signal);
-                    return (await command(language.path, ocrArgs, signal)).trim();
-                  });
-                  if (recognized) source = 'ocr';
-                }
-              }
-              if (!recognized && language?.language) notes.push(`第 ${number} 页未识别到文字。`);
-              text = recognized;
+              const result = await transcribePdfPage({ pdfPath: path, page: number, apiKey, signal });
+              text = result.text;
+              source = result.source || 'text';
+              notes.push(...result.notes);
             } else needsOcr = true;
           }
           results[index] = { page: number, text, source };
@@ -408,12 +440,10 @@ export async function extractReferenceText({ path, format, ocr, signal, onProgre
       };
       await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pdf.numPages) }, () => worker()));
       for (const entry of results) if (entry) pages.push(entry);
-      warnings.push(...notes);
-      if (language?.message) warnings.push(language.message);
+      warnings.push(...new Set(notes));
     } finally {
       signal.removeEventListener('abort', abort);
       await loading.destroy();
-      await rm(temporary, { recursive: true, force: true });
     }
   } else if (['png', 'jpg', 'jpeg', 'webp'].includes(format)) {
     if (ocr) {

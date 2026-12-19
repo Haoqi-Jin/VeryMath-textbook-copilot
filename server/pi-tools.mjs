@@ -4,7 +4,8 @@ import { readFile, writeFile, readdir, mkdir } from 'node:fs/promises';
 import { resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { buildIndex, searchIndex, defaultKey } from './textbook-rag.mjs';
+import { buildIndex, searchIndex, defaultKey, backfillIndexOcr } from './textbook-rag.mjs';
+import { transcribePdfPage, visionApiKey } from './reference-text.mjs';
 import { renderLectureVideo as renderVideo } from './video-render.mjs';
 
 const readPagesScript = fileURLToPath(new URL('../skills/textbook-parse/scripts/read-pages.mjs', import.meta.url));
@@ -36,6 +37,36 @@ function runScript(args, env = {}) {
 export function createPiTools(context) {
   const { textbookPath, textbookDir, outputsDir, courseDir } = context;
 
+  // 教材读取脚本只抽 PDF 文字层；扫描页（无文字层）这里用视觉模型补做转写
+  // （失败回落本地 OCR），并把结果写回 source.json 与 page-N.txt，和辅助资料的提取一致。
+  async function transcribeScannedPages(outDir, signal) {
+    const sourceFile = resolve(outDir, 'source.json');
+    let source;
+    try { source = JSON.parse(await readFile(sourceFile, 'utf8')); }
+    catch { return { transcribed: 0, message: '' }; }
+    const pending = (source.pages || []).filter(page => page.needsVisualReading && !String(page.text || '').trim());
+    if (!pending.length) return { transcribed: 0, message: '' };
+    const apiKey = await visionApiKey();
+    let transcribed = 0;
+    const notes = [];
+    for (const page of pending) {
+      if (signal?.aborted) throw signal.reason;
+      const result = await transcribePdfPage({ pdfPath: textbookPath, page: page.page, apiKey, signal });
+      if (result.text) {
+        page.text = result.text;
+        page.needsVisualReading = false;
+        page.recognized = result.source || 'ocr';
+        await writeFile(resolve(outDir, `page-${page.page}.txt`), result.text, 'utf8');
+        transcribed += 1;
+      } else if (result.notes?.length) notes.push(result.notes.join('；'));
+    }
+    await writeFile(sourceFile, JSON.stringify(source, null, 2), 'utf8');
+    const message = transcribed
+      ? `其中 ${transcribed} 页扫描页已转写为文字（视觉模型优先，失败回落本地 OCR）。`
+      : `其中有 ${pending.length} 页扫描页未能转写：${notes[0] || '缺少可用的识别工具'}。`;
+    return { transcribed, message };
+  }
+
   const readTextbookPages = defineTool({
     name: 'read_textbook_pages',
     label: '读取教材页面',
@@ -47,7 +78,7 @@ export function createPiTools(context) {
         Type.Literal('none'), Type.Literal('pages'), Type.Literal('all'),
       ], { description: 'none=纯文字, pages=原页校对, all=独立图片' })),
     }),
-    execute: async (_toolCallId, params) => {
+    execute: async (_toolCallId, params, signal) => {
       const imageMode = params.images || 'none';
       const outDir = resolve(outputsDir, '.build', 'textbook-content');
       await mkdir(outDir, { recursive: true });
@@ -59,9 +90,10 @@ export function createPiTools(context) {
           '--images', imageMode,
           '--out', outDir,
         ], { ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE });
+        const scanned = await transcribeScannedPages(outDir, signal);
         return {
-          content: [{ type: 'text', text: `已读取第 ${params.start}-${params.end} 页。内容保存在 ${outDir}。` }],
-          details: { outputDir: outDir, stdout: result },
+          content: [{ type: 'text', text: `已读取第 ${params.start}-${params.end} 页。内容保存在 ${outDir}。${scanned.message ? ` ${scanned.message}` : ''}` }],
+          details: { outputDir: outDir, stdout: result, transcribed: scanned.transcribed },
         };
       } catch (error) {
         return {
@@ -145,13 +177,14 @@ export function createPiTools(context) {
       + '返回的片段已包含正文，通常足以直接作答，不要为了同一句话反复调用 read_textbook_pages；'
       + '仅当需要精确的公式排版、图片或确认为碎片文本需要核对原页时才读页，且一次最多读 1–2 页、用 images=none。'
       + '参数：query（用户疑问的关键句子）、top_k（最多返回页数，默认 4）。'
-      + '首次使用会建全本索引（约 1–3 分钟，一次性成本），之后每次秒回。',
+      + '首次使用会建全本索引（约 1–3 分钟，一次性成本），之后每次秒回；'
+      + '教材里的扫描页/无文字层图片页会用视觉模型转写为文字后参与检索（首次可能多花几十秒）。',
     parameters: Type.Object({
       query: Type.String({ description: '用户针对教材的疑问或概念，例如 "矩阵的乘法怎么运算"' }),
       top_k: Type.Optional(Type.Integer({ description: '返回页数，默认 4', minimum: 1, maximum: 10 })),
       rebuild: Type.Optional(Type.Boolean({ description: '若为 true 则重建索引（教材更新后使用）', default: false })),
     }),
-    execute: async (_toolCallId, params) => {
+    execute: async (_toolCallId, params, signal) => {
       const ragDir = resolve(outputsDir, '.rag');
       const indexFile = resolve(ragDir, 'textbook-index.json');
       let apiKey;
@@ -161,9 +194,20 @@ export function createPiTools(context) {
         // 否则用 OpenAI 等服务商的用户每次检索都会撞上错误提示。
         if (params.rebuild || !await readableFile(indexFile)) {
           await buildIndex({
-            pdfPath: textbookPath, outFile: indexFile, apiKey,
+            pdfPath: textbookPath, outFile: indexFile, apiKey, signal,
             onProgress: (message) => { console.error(`[rag] ${message}`); },
           });
+        }
+        // 老索引里没转写的扫描页：检索前补做转写（每次最多 16 页，剩下的下次继续）。
+        let ocrNote = '';
+        try {
+          const { scanned, remaining } = await backfillIndexOcr({
+            pdfPath: textbookPath, indexFile, apiKey, limit: 16, signal,
+            onProgress: (message) => { console.error(`[rag] ${message}`); },
+          });
+          if (scanned) ocrNote = `\n\n（本次把 ${scanned} 页扫描页转写为文字并加入检索${remaining ? `，还有 ${remaining} 页待下次继续` : ''}。）`;
+        } catch (error) {
+          console.error(`[rag] 扫描页转写失败：${error.message}`);
         }
         const result = await searchIndex({ indexFile, query: params.query, apiKey, topK: params.top_k || 4 });
         if (!result.hits.length) {
@@ -178,7 +222,7 @@ export function createPiTools(context) {
         const modeNote = result.kind === 'keyword'
           ? '\n\n（当前为关键词匹配模式：未配置 ChatECNU 向量服务，按文字包含度排序；命中不准时改用目录定位页码。）'
           : '';
-        const text = `按「${params.query}」在本教材中检索到以下相关页面正文（可直接据此作答，不必再读页）：\n\n${blocks.join('\n\n')}${modeNote}`;
+        const text = `按「${params.query}」在本教材中检索到以下相关页面正文（可直接据此作答，不必再读页）：\n\n${blocks.join('\n\n')}${modeNote}${ocrNote}`;
         return {
           content: [{ type: 'text', text }],
           details: { kind: result.kind, pages: result.hits.map(h => h.page) },

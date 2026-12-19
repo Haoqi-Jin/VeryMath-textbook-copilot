@@ -8,10 +8,18 @@
 //   - 索引按 PDF 页粒度落盘为一个 JSON，避免每次问答都重抽全文。
 //   - 失败降级：embedding 服务挂了时，退回按页纯文本关键词匹配，保证工具不崩。
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { ECNU_BASE as EMBED_BASE, resolveEcnuKey } from './ecnu-key.mjs';
+import { transcribePdfPage } from './reference-text.mjs';
+
+// 教材这一页要不要转写：只看「文字层几乎为空」（扫描页 / 纯图片页）。
+// 不能照搬辅助资料里「中文占比过低」那条规则——数学教材的公式页、英文教材的整本书
+// 中文占比都低，却都有完好的文字层，照搬会把整本书送去 OCR、白花时间和 credits。
+function needsPageTranscription(text) {
+  return String(text || '').replace(/\s/g, '').length < 30;
+}
 
 const EMBED_MODEL = 'ecnu-embedding-small';
 const EMBED_DIM = 1024;
@@ -86,8 +94,10 @@ export async function embedMany(texts, apiKey, onBatch) {
 // 实现集中在 ecnu-key.mjs，语音与重排序模块共用同一套逻辑。
 async function resolveApiKey() { return resolveEcnuKey(); }
 
-// 抽整本教材每页文字（只抽文字层；无文字层的页标记为空，便于后续视觉兜底）
-export async function extractPages({ pdfPath, onPage }) {
+// 抽整本教材每页文字。文字层为空或中文占比过低的页（扫描页、图片页）本身没有可用文字，
+// 打开 ocr 后交给视觉模型转写（失败回退本地 Tesseract），结果按页缓存在 ocrCacheDir，
+// 这样重建索引不会重复计费；引用语义与「辅助资料」的提取完全一致。
+export async function extractPages({ pdfPath, onPage, ocr = false, apiKey = null, ocrCacheDir = '', signal }) {
   const loading = getDocument({
     data: new Uint8Array(await readFile(pdfPath)),
     cMapUrl: PDFJS_ASSETS + 'cmaps/', cMapPacked: true,
@@ -99,9 +109,35 @@ export async function extractPages({ pdfPath, onPage }) {
     const labels = await pdf.getPageLabels().catch(() => null);
     const pages = [];
     for (let number = 1; number <= pdf.numPages; number++) {
+      signal?.throwIfAborted();
       const page = await pdf.getPage(number);
-      const text = pageText((await page.getTextContent()).items);
-      pages.push({ page: number, label: labels?.[number - 1] || null, text });
+      let text = pageText((await page.getTextContent()).items);
+      let source = 'text';
+      let ocrTried = false;
+      if (needsPageTranscription(text)) {
+        if (ocr) {
+          const cacheFile = ocrCacheDir ? join(ocrCacheDir, `${number}.json`) : '';
+          let cached = null;
+          if (cacheFile) {
+            try { cached = JSON.parse(await readFile(cacheFile, 'utf8')); } catch { /* 没缓存就现转 */ }
+          }
+          if (cached?.text) {
+            text = cached.text;
+            source = cached.source || 'ocr';
+            ocrTried = true;
+          } else {
+            const result = await transcribePdfPage({ pdfPath, page: number, apiKey, signal });
+            ocrTried = true;
+            if (result.text) { text = result.text; source = result.source || 'ocr'; }
+            if (cacheFile && result.text) {
+              await mkdir(ocrCacheDir, { recursive: true, mode: 0o700 });
+              await writeFile(cacheFile, JSON.stringify({ text: result.text, source: result.source, notes: result.notes }), 'utf8');
+            }
+            if (result.notes?.length) console.error(`[rag] 第 ${number} 页转写提示：${result.notes.join('；')}`);
+          }
+        }
+      }
+      pages.push({ page: number, label: labels?.[number - 1] || null, text, source, ocrTried });
       page.cleanup();
       if (onPage) onPage(number, pdf.numPages);
     }
@@ -114,11 +150,14 @@ export async function extractPages({ pdfPath, onPage }) {
 // 建索引：抽全本 + 向量化 + 落盘。
 // 没配 ChatECNU key（用 OpenAI/Anthropic 等别的服务商的人）时，只落纯文本页，
 // 检索自动走关键词匹配——功能降级但不断掉，仍能按页定位内容。
-export async function buildIndex({ pdfPath, outFile, apiKey, onProgress }) {
+export async function buildIndex({ pdfPath, outFile, apiKey, onProgress, ocr = true, ocrCacheDir, signal }) {
+  const cacheDir = ocrCacheDir || resolve(outFile, '..', 'ocr-cache');
   const pages = await extractPages({
-    pdfPath,
+    pdfPath, ocr, apiKey, ocrCacheDir: cacheDir, signal,
     onPage: (done, total) => onProgress?.(`正在解析教材 ${done}/${total} 页…`, done, total),
   });
+  const transcribed = pages.filter(page => page.source !== 'text').length;
+  if (transcribed) onProgress?.(`已转写 ${transcribed} 页扫描页（视觉模型 / 本地 OCR）。`, pages.length, pages.length);
   const texts = pages.map(p => p.text);
   let vectors = [];
   if (apiKey) {
@@ -130,9 +169,55 @@ export async function buildIndex({ pdfPath, outFile, apiKey, onProgress }) {
   await mkdir(resolve(outFile, '..'), { recursive: true, mode: 0o700 });
   await writeFile(outFile, JSON.stringify({
     model: apiKey ? EMBED_MODEL : 'keyword', dim: apiKey ? EMBED_DIM : 0, builtAt: new Date().toISOString(),
-    pages: pages.map((p, i) => ({ page: p.page, label: p.label, text: p.text, textless: !p.text.trim(), vector: vectors[i] ?? null })),
+    pages: pages.map((p, i) => ({ page: p.page, label: p.label, text: p.text, textless: !p.text.trim(), source: p.source, ...(p.ocrTried ? { ocrTried: true } : {}), vector: vectors[i] ?? null })),
   }), 'utf8');
   return pages.length;
+}
+
+// 给已有索引补做扫描页转写：老索引里 textless 的页（以及中文占比过低的页）按页转写，
+// 文本写回索引并（有向量时）补上向量；已尝试过的页标记 ocrTried，避免每次查询都重新试。
+// 每次最多处理 limit 页，剩下的留给下一次检索继续。
+export async function backfillIndexOcr({ pdfPath, indexFile, apiKey, limit = 16, onProgress, signal }) {
+  let index;
+  try { index = JSON.parse(await readFile(indexFile, 'utf8')); } catch { return { scanned: 0, remaining: 0 }; }
+  const targets = index.pages.filter(page => !page.ocrTried && (page.textless || needsPageTranscription(page.text)));
+  if (!targets.length) return { scanned: 0, remaining: 0 };
+  const batch = targets.slice(0, limit);
+  const changed = [];
+  let done = 0;
+  for (const page of batch) {
+    signal?.throwIfAborted();
+    onProgress?.(`正在转写教材扫描页 第 ${page.page} 页…`);
+    try {
+      const result = await transcribePdfPage({ pdfPath, page: page.page, apiKey, signal });
+      page.ocrTried = true;
+      if (result.text) {
+        page.text = result.text;
+        page.textless = false;
+        page.source = result.source || 'ocr';
+        page.vector = null;
+        changed.push(page);
+        done += 1;
+      }
+      if (result.notes?.length) console.error(`[rag] 第 ${page.page} 页转写提示：${result.notes.join('；')}`);
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason;
+      page.ocrTried = true;
+      console.error(`[rag] 第 ${page.page} 页转写失败：${String(error?.message || error).slice(0, 160)}`);
+    }
+  }
+  if (apiKey && changed.length && index.model && index.model !== 'keyword') {
+    try {
+      const vectors = await embedMany(changed.map(page => page.text), apiKey,
+        (finished, total) => onProgress?.(`正在补充教材向量 ${finished}/${total} 页…`, finished, total));
+      changed.forEach((page, i) => { page.vector = vectors[i] ?? null; });
+    } catch (error) {
+      console.error(`[rag] 补充教材向量失败：${String(error?.message || error).slice(0, 160)}`);
+    }
+  }
+  if (batch.length) await writeFile(indexFile, JSON.stringify(index), 'utf8');
+  const remaining = index.pages.filter(page => !page.ocrTried && (page.textless || needsPageTranscription(page.text))).length;
+  return { scanned: done, remaining };
 }
 
 function cosine(a, b) {
