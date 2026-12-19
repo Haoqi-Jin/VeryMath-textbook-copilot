@@ -187,8 +187,18 @@
   margin-bottom: 0;
 }
 
-.reader-pages .textLayer ::selection {
-  background: color-mix(in srgb, var(--selection) 65%, transparent);
+/* 选中文字的底色。
+   pdf.js 在文字之上另画一层 .selection 高亮（默认蓝 22%），这里以前又叠了一层 65% 主题色的
+   ::selection，两层半透明色盖在画布文字上，选中的字就发糊。
+   现在 ::selection 让给 pdf.js（仅在不支持 selection 图层时留个浅色兜底），
+   .selection 换成主题色并用 multiply 混合：白底变主题色，黑字保持黑。 */
+.reader-pages.pdfViewer .textLayer:not(.selectionRendering) ::selection {
+  background: color-mix(in srgb, var(--selection) 45%, transparent);
+}
+
+.reader-pages.pdfViewer .page .canvasWrapper .selection {
+  background: var(--selection);
+  mix-blend-mode: multiply;
 }
 
 .reader-status {
