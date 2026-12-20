@@ -191,7 +191,7 @@ export default function CopilotPanel(props: Props) {
     if (busy && prompt.trim()) { setImageError(''); setQueuedHint(true); return; }
     const message = prompt.trim() || (props.images.length ? '请分析我附上的图片。' : '');
     if (!message || busy || scopeError) return;
-    // /btw 旁支：用同样的上下文问一句，回答单独成卡，不进主线对话。
+    // /btw 旁支：用同样的上下文问一句，优先开独立小窗，不进主线对话。
     const btwMatch = /^\/btw(?:\s+([\s\S]*))?$/.exec(message);
     if (btwMatch) {
       const question = (btwMatch[1] || '').trim();
@@ -301,7 +301,7 @@ export default function CopilotPanel(props: Props) {
         </fieldset>}
         {currentScope === 'selection' && !selectedText && <div className="selection-help"><p>在教材上拖选文字即可引用。连续多页或扫描教材，请用“指定页码”。</p><button className="text-button" onClick={props.onShowTextbook}>去教材选文字</button><button className="text-button" onClick={() => setScope('range')}>改用指定页码</button></div>}
         {currentScope === 'page' && <p className="scope-summary">本轮范围：PDF 第 {page} 页</p>}
-        <textarea ref={input} value={prompt} onChange={event => { const value = event.target.value; setPrompt(value); if (queuedHint) setQueuedHint(false); if (value === '/' && !busy) setSkillsOpen(true); else if (skillsOpen) setSkillsOpen(false); }} onPaste={handlePaste} className={busy && prompt.trim() ? 'is-queued' : undefined} placeholder={props.images.length ? '关于这些图片，你想了解什么？' : busy ? '可以先写下一句，本轮结束后按 Enter 发送…' : activeMenu === 'chat' ? '关于这本教材，你想了解什么？输入 / 切换工具，/btw 旁支问答' : '补充你的要求…'} aria-label="向 Copilot 输入要求" title="可用 Ctrl+V 粘贴图片，或点教材工具栏的相机按钮添加当前页；输入 / 选择学习工具，输入 /btw 可开旁支问答" rows={1} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
+        <textarea ref={input} value={prompt} onChange={event => { const value = event.target.value; setPrompt(value); if (queuedHint) setQueuedHint(false); if (value === '/' && !busy) setSkillsOpen(true); else if (skillsOpen) setSkillsOpen(false); }} onPaste={handlePaste} className={busy && prompt.trim() ? 'is-queued' : undefined} placeholder={props.images.length ? '关于这些图片，你想了解什么？' : busy ? '可以先写下一句，本轮结束后按 Enter 发送…' : activeMenu === 'chat' ? '关于这本教材，你想了解什么？输入 / 切换工具，/btw 旁支问答' : '补充你的要求…'} aria-label="向 Copilot 输入要求" title="可用 Ctrl+V 粘贴图片，或点教材工具栏的相机按钮添加当前页；输入 / 选择学习工具，输入 /btw 可另开旁支小窗" rows={1} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
         {props.images.length > 0 && <div className="image-attachments" aria-label="本轮图片附件">{props.images.map((image, index) => <div className="image-attachment" key={image.id}><img src={promptImageUrl(image)} alt={`本轮图片 ${index + 1}`} /><button type="button" className="image-attachment-remove" onClick={() => props.onRemoveImage(image.id)} aria-label={`移除图片 ${index + 1}`} title="移除图片"><X size={12} /></button></div>)}</div>}
         {imageError && <p className="image-attachment-error" role="alert">{imageError}</p>}
         {queuedHint && busy && <p className="composer-queue-note" role="status">任务进行中，这段内容已暂存；本轮结束后按 Enter 即可发送。</p>}

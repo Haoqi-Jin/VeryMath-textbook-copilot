@@ -30,6 +30,8 @@ let quitting = false;
 let stopped = false;
 let log;
 let configPath;
+// 旁支小窗由 window.open 创建；保留引用避免 Window 对象被回收，点主窗口时它仍然存在。
+const btwWindows = new Set();
 
 function createTray() {
   try {
@@ -68,6 +70,15 @@ function localUrl(value) {
   try { return new URL(value).origin === serviceUrl; } catch { return false; }
 }
 
+function isBtwWindowUrl(value) {
+  try {
+    const url = new URL(value);
+    return localUrl(value) && url.searchParams.get('view') === 'btw';
+  } catch {
+    return false;
+  }
+}
+
 function openExternal(value) {
   try {
     if (['https:', 'http:', 'mailto:'].includes(new URL(value).protocol)) {
@@ -85,6 +96,13 @@ function protectContents(contents) {
   });
   contents.setWindowOpenHandler(({ url }) => {
     if (!localUrl(url)) { openExternal(url); return { action: 'deny' }; }
+    if (isBtwWindowUrl(url)) return {
+      action: 'allow', overrideBrowserWindowOptions: {
+        width: 450, height: 660, minWidth: 360, minHeight: 480, show: true, alwaysOnTop: true,
+        title: 'VeryMath · 旁支对话', backgroundColor: '#faf8f7', autoHideMenuBar: true,
+        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+      }
+    };
     return {
       action: 'allow', overrideBrowserWindowOptions: {
         width: 1000, height: 780, show: true, title: 'VeryMath · 阅读资料', backgroundColor: '#faf8f7',
@@ -92,7 +110,14 @@ function protectContents(contents) {
       }
     };
   });
-  contents.on('did-create-window', reader => { reader.show(); reader.focus(); });
+  contents.on('did-create-window', (reader, details) => {
+    if (isBtwWindowUrl(details.url)) {
+      btwWindows.add(reader);
+      reader.setAlwaysOnTop(true);
+      reader.on('closed', () => btwWindows.delete(reader));
+    }
+    reader.show(); reader.focus();
+  });
   contents.on('will-prevent-unload', () => {
     quitting = false;
     dialog.showErrorBox('课程正在保存', '请等待页面显示“已保存到本机”后再退出。保存失败时，可在页面点击重试保存。');

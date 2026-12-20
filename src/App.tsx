@@ -17,6 +17,7 @@ import HeaderSlot from './components/HeaderSlot';
 import { useColumnWidths } from './components/ColumnResizers';
 import { DEFAULT_THEME, isThemeId } from './lib/theme';
 import { createPromptImage, PROMPT_IMAGE_LIMIT, PROMPT_IMAGE_TOTAL_LIMIT } from './lib/image-attachments';
+import { openBtwWindow, type BtwSeed } from './lib/btw-session';
 
 type ReaderSection = 'materials' | 'mindmaps' | 'knowledge-graphs' | 'quizzes' | 'slides';
 // 旁支回答：只存在于内存里，刷新即消失，不进入 messages 与历史。
@@ -393,14 +394,13 @@ export default function App() {
   // 旁支对话：沿用主线当前工具/范围/选文/资料/图片与历史，结果只留在 btw state 里。
   // 不写 messages、不写 artifacts 列表、不保存对话文件，所以主线的下一轮看不到它。
   async function runBtw(prompt: string, context: BtwLaunchContext) {
-    if (!book || btwBusy || busy || workspace.switching) return;
+    if (!book || busy || workspace.switching) return;
     const { skillId, scope, pageRange, knowledgeGraphDetail, templateId, images = [] } = context;
     if (scope === 'range') {
       const error = pageRangeError(pageRange, book.totalPages);
       if (error) { setToast(error); return; }
     }
     if (scope === 'selection' && !selectedText.trim()) { setToast('请先在教材上拖选文字，或改用指定页码。'); return; }
-    if (images.length) { promptImagesRef.current = []; setPromptImages([]); }
     const quotePages = selectedText ? selectionPages : null;
     const quotedPages = scope === 'selection' ? quotePages : null;
     const requestPage = scope === 'none' ? 1 : scope === 'range' ? pageRange!.start : quotedPages?.start ?? page;
@@ -414,24 +414,46 @@ export default function App() {
     const references = textbookTask ? [] : selectedReferences;
     const requestSelectedText = scope === 'selection' ? quote : '';
     const requestPageText = scope !== 'none' && requestPage === page ? pageText : '';
+    // 历史是只读快照：让旁支看懂上下文，但旁支的问答不会回流到主线。
+    const snapshot = messages.filter(message => message.status !== 'error' && message.status !== 'stopped')
+      .map(({ role, content }) => ({ role, content }));
+    const seed: BtwSeed = {
+      version: 1, branchId: crypto.randomUUID(), createdAt: Date.now(),
+      book, skillId, modeTitle: context.modeTitle || '自由问答', prompt,
+      chapter: requestChapter, page: requestPage, scope,
+      ...(scope === 'range' && pageRange ? { pageRange } : {}),
+      ...(scope === 'selection' && selectionPages ? { selectionPages } : {}),
+      selectedText: requestSelectedText, pageText: requestPageText,
+      referenceIds: references.map(item => item.id), references: references.map(({ id, title }) => ({ id, title })),
+      ...(requestedArtifact ? { artifact: requestedArtifact } : {}),
+      ...(skillId === 'knowledge-graph' ? { knowledgeGraphDetail: knowledgeGraphDetail || 'overview' } : {}),
+      ...(skillId === 'slides' && templateId ? { templateId } : {}),
+      thinkingLevel, images, history: snapshot, theme,
+    };
+    // 优先另开应用级小窗；弹窗被拦截或浏览器存储放不下时，退回原来的面板内旁支卡片。
+    if (openBtwWindow(seed)) {
+      if (images.length) { promptImagesRef.current = []; setPromptImages([]); }
+      setToast('旁支对话已在独立小窗中打开。');
+      return;
+    }
+    if (btwBusy) { setToast('上一个旁支回答还在生成，请稍候。'); return; }
+    if (images.length) { promptImagesRef.current = []; setPromptImages([]); }
+    setToast('独立小窗未能打开，已在当前窗口继续旁支对话。');
     const abort = new AbortController();
     btwController.current = abort;
     setBtwBusy(true);
     setBtw({ prompt, content: '', thinking: '', status: 'running', progress: '旁支对话已发送…' });
-    // 历史是只读快照：让旁支看懂上下文，但旁支的问答不会回流到主线。
-    const snapshot = messages.filter(message => message.status !== 'error' && message.status !== 'stopped')
-      .map(({ role, content }) => ({ role, content }));
     try {
       await runSkill({
-        skillId, referenceIds: references.map(item => item.id),
-        ...(skillId === 'slides' && templateId ? { templateId } : {}),
+        skillId, referenceIds: seed.referenceIds,
+        ...(skillId === 'slides' && seed.templateId ? { templateId: seed.templateId } : {}),
         book: { id: book.id, title: book.title, filename: book.filename, totalPages: book.totalPages, local: book.local },
-        chapter: requestChapter, page: requestPage, scope,
-        ...(scope === 'range' ? { pageRange } : {}),
-        ...(skillId === 'knowledge-graph' ? { knowledgeGraphDetail: knowledgeGraphDetail || 'overview' } : {}),
-        selectedText: requestSelectedText, pageText: requestPageText, prompt, artifact: requestedArtifact, thinkingLevel,
-        ...(images.length ? { images: images.map(({ mimeType, data }) => ({ mimeType, data })) } : {}),
-        history: snapshot,
+        chapter: seed.chapter, page: seed.page, scope: seed.scope,
+        ...(seed.scope === 'range' && seed.pageRange ? { pageRange: seed.pageRange } : {}),
+        ...(skillId === 'knowledge-graph' ? { knowledgeGraphDetail: seed.knowledgeGraphDetail || 'overview' } : {}),
+        selectedText: seed.selectedText, pageText: seed.pageText, prompt: seed.prompt, artifact: seed.artifact, thinkingLevel: seed.thinkingLevel,
+        ...(seed.images.length ? { images: seed.images.map(({ mimeType, data }) => ({ mimeType, data })) } : {}),
+        history: seed.history,
       }, event => {
         if (abort.signal.aborted || btwController.current !== abort) return;
         setBtw(current => {
@@ -567,7 +589,7 @@ export default function App() {
 
     <dialog className="books-dialog" ref={booksDialog} onCancel={() => setShowBooks(false)} onClick={event => { if (event.target === event.currentTarget) setShowBooks(false); }}><div className="dialog-title"><span><LibraryBig size={19} />我的教材</span><button className="icon-button" onClick={() => setShowBooks(false)} aria-label="关闭教材书架"><X size={19} /></button></div><div className="dialog-body"><h2>从一本书开始</h2><p className="dialog-intro">切换教材时，阅读位置、对话和学习资料会分别保留。</p>{courses.map(item => <button key={item.id} className={`book-option ${book?.id === item.id ? 'active' : ''}`} disabled={busy || workspace.switching || moving} onClick={() => void selectBook(item)}><span className="book-option-icon"><BookMarked size={25} /></span><span><strong>{item.title}</strong><small>{item.source === 'imported' ? '已导入' : '课程教材'} · 保存在个人目录{item.totalPages ? ` · ${item.totalPages} 页` : ''}</small></span>{book?.id === item.id ? <Check size={18} /> : <ChevronRight size={18} />}</button>)}<button className="import-dropzone" disabled={importing || busy || moving} onClick={() => fileInput.current?.click()}><Plus size={22} /><strong>导入另一本教材</strong><span>PDF 格式，最大 100 MB · 各本教材分别保存</span></button></div></dialog>
 
-    <dialog className="help-dialog" ref={helpDialog} onCancel={() => setShowHelp(false)} onClick={event => { if (event.target === event.currentTarget) setShowHelp(false); }}><div className="dialog-title"><span><CircleHelp size={19} />开始使用</span><button className="icon-button" onClick={() => setShowHelp(false)} aria-label="关闭使用帮助"><X size={19} /></button></div><div className="dialog-body help-content"><h2>教材在左，学习助手在右</h2><p><strong>阅读教材</strong>通过目录或页码跳转，缩放查看公式，点击书签保存位置。当前显示的是原始 PDF。</p><p><strong>带着内容提问</strong>鼠标选中教材文字，右侧会带上引用。选择学习工具，填写要求后发送。</p><p><strong>查看学习资料</strong>接入 Skill 后，生成的图谱、课件和视频会在左侧标签页打开，也会保存在“学习资料”及对应分类里；同页下方能看到课程文件夹中的全部产物文件，可重命名、删除并从回收站恢复。</p><p><strong>顺便问一句</strong>在输入框以 <code>/btw</code> 开头提问，回答会出现在输入区上方的旁支卡片里。旁支不写入主对话历史，关闭即消失，适合闲差一问、不影响主线。</p><p className="help-note">教材、阅读记录、对话和学习资料保存在个人课程文件夹中。当前 Coding Agent 尚待连接，连接并配置 Skill 后才能生成内容。</p></div></dialog>
+    <dialog className="help-dialog" ref={helpDialog} onCancel={() => setShowHelp(false)} onClick={event => { if (event.target === event.currentTarget) setShowHelp(false); }}><div className="dialog-title"><span><CircleHelp size={19} />开始使用</span><button className="icon-button" onClick={() => setShowHelp(false)} aria-label="关闭使用帮助"><X size={19} /></button></div><div className="dialog-body help-content"><h2>教材在左，学习助手在右</h2><p><strong>阅读教材</strong>通过目录或页码跳转，缩放查看公式，点击书签保存位置。当前显示的是原始 PDF。</p><p><strong>带着内容提问</strong>鼠标选中教材文字，右侧会带上引用。选择学习工具，填写要求后发送。</p><p><strong>查看学习资料</strong>接入 Skill 后，生成的图谱、课件和视频会在左侧标签页打开，也会保存在“学习资料”及对应分类里；同页下方能看到课程文件夹中的全部产物文件，可重命名、删除并从回收站恢复。</p><p><strong>顺便问一句</strong>在输入框以 <code>/btw</code> 开头提问，会另开一个随主界面独立保留的小窗，并承接当前选文、资料和主线上下文。旁支不写入主对话历史，适合闲差一问、不影响主线；小窗被浏览器拦截时才会退回输入区上方的旁支卡片。</p><p className="help-note">教材、阅读记录、对话和学习资料保存在个人课程文件夹中。当前 Coding Agent 尚待连接，连接并配置 Skill 后才能生成内容。</p></div></dialog>
     <dialog className="history-dialog" ref={historyDialog} onCancel={() => setShowHistory(false)} onClick={event => { if (event.target === event.currentTarget) setShowHistory(false); }}><div className="dialog-title"><span><History size={19} />历史对话</span><button className="icon-button" onClick={() => setShowHistory(false)} aria-label="关闭历史对话"><X size={19} /></button></div><div className="dialog-body"><p className="dialog-intro">当前教材的对话保存在课程文件夹中，新建对话会保留之前的记录。</p>{history.filter(item => item.messageCount > 0).map(item => <button className="conversation-option" key={item.id} disabled={busy || moving} onClick={() => void selectConversation(item.id)}><span><strong>{item.title}</strong><small>{item.messageCount} 条消息 · {new Date(item.updatedAt).toLocaleString('zh-CN')}</small></span>{item.id === reading.conversationId ? <Check size={17} /> : <ChevronRight size={17} />}</button>)}{!history.some(item => item.messageCount > 0) && <p className="outline-empty">还没有历史对话，开始提问后会自动保存。</p>}</div></dialog>
     {toast && <div className="toast" role="status"><Check size={16} />{toast}</div>}
   </div>;
