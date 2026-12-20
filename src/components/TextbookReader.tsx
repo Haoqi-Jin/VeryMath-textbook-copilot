@@ -245,6 +245,24 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
     else viewer.currentScale = zoom;
   }, [zoom, viewerReady]);
 
+  // Ctrl + 滚轮（触控板双指缩放也带 ctrlKey）只缩放教材，不缩放整个窗口。
+  useEffect(() => {
+    const container = viewportRef.current;
+    if (!container || !viewerReady) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      const viewer = viewerRef.current;
+      if (!viewer || !event.deltaY) return;
+      const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
+      const next = Math.min(3, Math.max(0.35, viewer.currentScale * factor));
+      viewer.currentScale = next;
+      setZoom(next);
+    };
+    container.addEventListener('wheel', onWheel, { passive: false });
+    return () => container.removeEventListener('wheel', onWheel);
+  }, [viewerReady]);
+
   useEffect(() => {
     let cancelled = false;
     setTextNote('');
@@ -527,7 +545,7 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
     <section className="textbook-reader" aria-label="教材阅读器">
       {compactHeader ? createPortal(toolbar, headerSlot!) : toolbar}
       <div className="reader-view-area">
-        <div className="reader-viewport" ref={viewportRef} tabIndex={0} aria-label="连续滚动教材" onPointerUp={captureSelection} onKeyUp={captureSelection}>
+        <div className="reader-viewport" ref={viewportRef} tabIndex={0} aria-label="连续滚动教材" title="按住 Ctrl 滚动鼠标滚轮可缩放教材" onPointerUp={captureSelection} onKeyUp={captureSelection}>
           <div className="reader-pages pdfViewer" ref={pagesRef} />
         </div>
         {busy && !error && <div className="reader-status" role="status"><LoaderCircle className="reader-spinner" size={25} /><strong>正在载入教材</strong><span>{loadPercent !== null ? `已载入 ${loadPercent}%` : '保留教材原有的公式与排版'}</span></div>}

@@ -78,6 +78,8 @@ function openExternal(value) {
 
 function protectContents(contents) {
   contents.on('will-attach-webview', event => event.preventDefault());
+  // Ctrl+滚轮在阅读器里由页面自己缩放 PDF；其余位置也不让 Chromium 缩放整个界面。
+  contents.on('zoom-changed', event => event.preventDefault());
   contents.on('will-navigate', (event, url) => {
     if (!localUrl(url)) { event.preventDefault(); openExternal(url); }
   });
