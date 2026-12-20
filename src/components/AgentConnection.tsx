@@ -206,7 +206,7 @@ export default function AgentConnection({ status, active, busy, onChange }: Prop
 
     <details className="agent-details topic-packs">
       <summary>外部专题包<span>{status?.topicPacks?.length ? `${status.topicPacks.length} 个已注册` : '未注册'}</span><ChevronDown size={15} /></summary>
-      <p className="topic-pack-hint">专题包是「某个知识领域的讲解规则目录」，需包含 <code>SKILL.md</code>（可带 <code>references/</code> 与 <code>scripts/</code>）。注册后 Agent 会在问题落到该领域时自动读取并遵循，不占用课程工具按钮。</p>
+      <p className="topic-pack-hint">专题包是「某个知识领域的讲解规则目录」，需包含 <code>SKILL.md</code>（可带 <code>references/</code> 与 <code>scripts/</code>）。注册后 Agent 会在问题落到该领域时自动读取并遵循，不需要在斜杠命令里单独注册。</p>
       {status?.topicPacks?.length ? <ul className="topic-pack-list">
         {status.topicPacks.map(pack => <li key={pack.path}>
           <strong>{pack.title}</strong>
@@ -243,7 +243,7 @@ export default function AgentConnection({ status, active, busy, onChange }: Prop
     </details>
     <details className="agent-details web-tools">
       <summary>联网与外部工具<span>{webReady ? `${webReady} / 2 可用` : '需要检查'}</span><ChevronDown size={15} /></summary>
-      <p className="topic-pack-hint">这两个工具由 Agent 自动调用，不出现在课程工具菜单里：问「查一下官方文档」「这个库最新版本怎么用」这类教材之外的问题时会用上。搜索依赖本机安装的 <code>open-websearch</code>；抓取有内置兜底，无需额外安装。</p>
+      <p className="topic-pack-hint">这两个工具由 Agent 自动调用，也可以在输入框用 <code>/web-search</code> 明确要求联网检索：问「查一下官方文档」「这个库最新版本怎么用」这类教材之外的问题时会用上。搜索依赖本机安装的 <code>open-websearch</code>；抓取有内置兜底，无需额外安装。</p>
       <ul className="web-tool-list">
         {[status?.webTools?.search, status?.webTools?.fetch].filter(Boolean).map(item => <li key={item!.tool} className={item!.ready ? '' : 'is-warning'}>
           <code>{item!.tool}</code>

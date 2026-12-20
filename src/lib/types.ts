@@ -179,7 +179,7 @@ export type SkillEvent =
   | { type: 'done' }
   | { type: 'error'; message: string };
 
-/** /btw 启动时的界面上下文：沿用主线当前选中的工具、范围与附件。 */
+/** /btw 启动时的界面上下文：沿用主线的范围与附件；旁支固定走自由问答。 */
 export interface BtwLaunchContext {
   skillId: SkillId;
   modeTitle?: string;

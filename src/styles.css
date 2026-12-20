@@ -1364,29 +1364,8 @@ textarea {
    color: #b3261e
 }
 
-.composer-mode {
-   display: flex;
-   align-items: center;
-   gap: 6px;
-   margin: 0 0 5px;
-   padding: 0 2px;
-   font-size: 11px;
-   color: var(--text-secondary)
-}
-
-.composer-mode strong {
-   color: var(--accent);
-   font-weight: 600
-}
-
-.composer-mode .icon-button {
-   width: 20px;
-   height: 20px;
-   margin-left: auto;
-   border-radius: 4px
-}
-
 .composer {
+   position: relative;
    border: 1px solid var(--border-strong);
    border-radius: 9px;
    background: var(--surface);
@@ -2432,10 +2411,6 @@ dialog::backdrop {
 
    .composer-area {
       padding: 10px 26px 16px
-   }
-
-   .skill-dropdown {
-      max-width: 100%
    }
 
    .tool-copy strong {

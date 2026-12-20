@@ -167,74 +167,31 @@
     transform: rotate(180deg);
 }
 
-/* 课程工具选择器：与范围选择器同处输入框底栏，同样向上展开。 */
-.skill-dropdown {
-    position: relative;
-    display: inline-flex;
-    min-width: 0;
-    flex-shrink: 1;
-}
-
-.skill-trigger {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    min-width: 0;
-    padding: 4px 6px;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-size: 11px;
-    line-height: 1.4;
-    cursor: pointer;
-    transition: border-color .15s;
-}
-
-.skill-trigger>span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.skill-trigger>svg {
-    flex-shrink: 0;
-    transition: transform .15s;
-}
-
-.skill-trigger>svg.flip-up {
-    transform: rotate(180deg);
-}
-
-.skill-trigger:hover:not(:disabled),
-.skill-trigger.open {
-    border-color: var(--accent-border);
-}
-
-.skill-trigger:disabled {
-    opacity: .55;
-    cursor: default;
-}
-
+/* 斜杠命令菜单挂在输入框外框上方：输入内容保持可见，选中的命令只插入输入框。 */
 .skill-menu {
     position: absolute;
-    bottom: calc(100% + 6px);
+    bottom: calc(100% + 8px);
     left: 0;
     z-index: 40;
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    width: 236px;
-    max-width: calc(100vw - 32px);
-    /* 8 个工具在常规窗口高度下应能一次看全，窗口很矮时才允许内部滚动。 */
-    max-height: min(60vh, 420px);
-    overflow-y: auto;
-    padding: 4px;
+    width: min(380px, 100%);
+    max-height: min(58vh, 460px);
+    overflow: hidden;
+    padding: 4px 4px 0;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 8px;
     box-shadow: 0 -4px 16px rgba(0, 0, 0, .14);
+}
+
+.skill-menu-items {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: 4px;
 }
 
 .skill-menu-item {
@@ -243,7 +200,8 @@
     align-items: center;
     gap: 8px;
     width: 100%;
-    padding: 6px 8px;
+    flex-shrink: 0;
+    padding: 6px 20px 6px 8px;
     border: 1px solid transparent;
     border-radius: 6px;
     background: none;
@@ -262,12 +220,43 @@
 }
 
 .skill-menu-item.active .tool-icon,
-.skill-menu-item.active .tool-copy strong {
+.skill-menu-item.active .skill-menu-title {
     color: var(--accent);
 }
 
 .skill-menu-item .tool-icon {
     width: 20px;
+    flex-shrink: 0;
+}
+
+.skill-menu-item .tool-copy {
+    flex: 1;
+    min-width: 0;
+}
+
+.skill-menu-item .tool-copy strong {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+}
+
+.skill-menu-command {
+    flex-shrink: 0;
+    color: var(--accent);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.skill-menu-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 500;
 }
 
 .skill-menu-item .tool-copy small {
@@ -279,10 +268,20 @@
     right: 7px;
 }
 
-.skill-menu-check {
+.skill-menu-empty {
+    padding: 12px 10px;
+    color: var(--text-secondary);
+    font-size: 11px;
+    line-height: 1.6;
+}
+
+.skill-menu-note {
     flex-shrink: 0;
-    margin-left: auto;
-    color: var(--accent);
+    padding: 5px 6px 6px;
+    border-top: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-size: 10px;
+    line-height: 1.5;
 }
 
 .task-progress .message-progress {

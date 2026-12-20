@@ -338,6 +338,13 @@ export async function* runPiAgent(request, context) {
       : `${process.env.ELECTRON_RUN_AS_NODE === '1' ? 'env ELECTRON_RUN_AS_NODE=1 ' : ''}"${process.execPath}"`;
 
     const slidesTask = request.skillId === 'slides' || request.artifact?.kind === 'slides';
+    // 输入框用 /命令 发起一次性工具调用；自由问答和 /web-search 都走 chat，所以后者单独识别。
+    const slashCommand = request.skillId !== 'chat'
+      ? /^\/([a-z][a-z0-9-]*)(?=\s|$)/i.exec(request.prompt.trim())?.[1]?.toLowerCase()
+      : /^\/web-search(?=\s|$)/i.test(request.prompt.trim()) ? 'web-search' : undefined;
+    const slashInstructions = slashCommand ? `
+本轮用户用 /${slashCommand} 调用了一次性工具，只对本次请求生效。请按这个命令与当前 Skill 完成任务。${slashCommand === 'web-search' ? '本轮明确要求联网查资料，请实际调用 web_search 检索；需要核对标准或官方文档时用 fetch_page 打开原文，并在回答中给出可核对的链接。' : ''}
+` : '';
     const textbookTask = ['slides', 'mindmap', 'knowledge-graph', 'video'].some(kind =>
       request.skillId === kind || request.artifact?.kind === kind);
     // 专题包制作与教材无关：不注入辅助资料清单，也不要求绑定页码。
@@ -386,6 +393,7 @@ ${obsidianInstructions}
 生成成品按类型写入 outputs 下的子目录：讲解与笔记写 outputs/notes/，课件 PDF 与源文件 ZIP 写 outputs/slides/，练习卡片写 outputs/quizzes/，思维导图写 outputs/mindmaps/，知识图谱写 outputs/knowledge-graphs/，视频写 outputs/videos/。编译过程文件、解析中间产物和待检查 JSON 写 ${resolve(context.outputsDir, '.build')}。结果 JSON 的 url 指向成品在 outputs 下的相对路径。不修改教材、阅读记录或对话文件，不执行与用户学习要求无关的系统操作。
 需要用户补充信息时直接在回答中提问。不要要求用户在当前界面执行不存在的交互。
 用户选定的 Skill：${skill ? `${skill.title}，${skill.path}。请先读取并使用它。` : '自由提问，可根据需要读取已配置的 Skill。'}
+${slashInstructions}
 ${slidesInstructions}
 ${videoInstructions}
 可用 Skills：${JSON.stringify(context.skills.map(({ title, path }) => ({ title, path })))}

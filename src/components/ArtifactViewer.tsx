@@ -265,8 +265,8 @@ export function MaterialsLibrary({ artifacts, onOpen, kind, excludeKinds, book, 
     })}</div> : <div className="materials-empty">
       <span className="empty-folder"><CategoryIcon size={40} strokeWidth={1.3} aria-hidden="true"/></span>
       <h2>{category ? `还没有${category.title}` : '你的第一份学习资料，从这里开始'}</h2>
-      <p>{category ? kind === 'quiz' ? <>在右侧选择“知识点出题”生成，或从上方导入题目图片，<br/>生成的练习卡片会保存在这里，随时回来查看。</> : <>在右侧的课程工具中选择“{category.title}”并生成，<br/>生成的{category.title}会保存在这里，随时回来查看。</>
-        : <>在右侧选择学习工具。生成完成后，<br/>资料会自动出现在这里，随时回来查看。</>}</p>
+      <p>{category ? kind === 'quiz' ? <>在右侧用 <code>/quiz</code> 调用“知识点出题”生成，或从上方导入题目图片，<br/>生成的练习卡片会保存在这里，随时回来查看。</> : <>在右侧输入 <code>/</code> 调用工具生成{category.title}，<br/>生成的{category.title}会保存在这里，随时回来查看。</>
+        : <>在右侧输入 <code>/</code> 调用工具。生成完成后，<br/>资料会自动出现在这里，随时回来查看。</>}</p>
       {!category && <div className="empty-material-types"><span><FileText size={16}/>讲解笔记</span><span><FileIcon size={16}/>文件</span><span><Video size={16}/>讲解视频</span></div>}
     </div>}
     {children}

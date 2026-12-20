@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, Globe, LibraryBig, LoaderCircle, Maximize2, Minimize2, MessageCircle, Network, Plus, Quote, RotateCw, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, Globe, LibraryBig, LoaderCircle, Maximize2, Minimize2, Network, Plus, Quote, RotateCw, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History, type LucideIcon } from 'lucide-react';
 import type { Artifact, Book, BtwLaunchContext, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, PromptImage, Scope, SkillId, SkillInfo, ThinkingLevel } from '../lib/types';
 import type { BtwAnswer } from '../App';
 import { createPromptImage, PROMPT_IMAGE_LIMIT, promptImageUrl } from '../lib/image-attachments';
@@ -11,18 +11,54 @@ import TaskProgress from './TaskProgress';
 import { useHeaderSlot, useWideHeader } from '../lib/useHeaderSlot';
 import { pageRangeError } from '../../shared/page-range.mjs';
 
-const tools = [
-  { id: 'textbook-parse', title: '教材解析', subtitle: '提取正文公式与图片', icon: FileText, menuKey: 'textbook-parse', prompt: '请解析所选范围的教材，提取正文、LaTeX 公式、图片和目录，保留对应的 PDF 页码，并保存为学习资料。' },
-  { id: 'explain', title: '讲解内容', subtitle: '把难点讲明白', icon: BookOpen, menuKey: 'explain', prompt: '请讲解当前内容，先给出直观理解，再展开关键步骤。' },
-  { id: 'quiz', title: '知识点出题', subtitle: '围绕知识点练一练', icon: ClipboardList, menuKey: 'quiz', prompt: '请围绕当前知识点生成由浅入深的练习题，保存为逐题练习卡片，答案先隐藏，提供渐进提示、参考答案和解析。' },
-  { id: 'mindmap', title: '思维导图', subtitle: '梳理章节脉络', icon: Waypoints, menuKey: 'mindmap', prompt: '请将当前内容整理为层次清晰的思维导图。' },
-  { id: 'knowledge-graph', title: '知识图谱', subtitle: '发现知识间的联系', icon: Network, menuKey: 'knowledge-graph', prompt: '请梳理当前内容中的知识点，以及它们之间的关系。' },
-  { id: 'slides', title: '生成课件', subtitle: '把知识变成课件', icon: FileSliders, menuKey: 'slides', prompt: '请根据当前内容生成适合课堂讲解的课件。' },
-  { id: 'video', title: '讲解视频', subtitle: '跟着讲解学一遍', icon: Video, menuKey: 'video', prompt: '请为当前内容生成讲解视频。' },
-  { id: 'topic-pack-author', title: '专题包制作', subtitle: '把资料做成讲解包', icon: LibraryBig, menuKey: 'topic-pack-author', prompt: '我想把一份资料（书 / 课程 / GitHub 仓库）做成外部专题包，请按 topic-pack-author 的规则产出完整的 SKILL.md 与 references，并告诉我注册路径。' },
-  { id: 'chat', title: '联网查资料', subtitle: '搜索并核对官网文档', icon: Globe, menuKey: 'web-search', prompt: '请联网查一下这些内容，引用官方文档链接：' },
-  { id: 'chat', title: '自由问答', subtitle: '聊聊你的疑问', icon: MessageCircle, menuKey: 'chat', prompt: '' },
-] as const;
+interface SlashCommand {
+  command: string;
+  skillId: SkillId;
+  title: string;
+  subtitle: string;
+  icon: LucideIcon;
+  defaultPage: boolean;
+}
+
+// 这些是输入框里的斜杠命令。没有匹配项时就是自由问答，不保存“当前工具”状态。
+const slashCommands: SlashCommand[] = [
+  { command: 'textbook-parse', skillId: 'textbook-parse', title: '教材解析', subtitle: '提取正文公式与图片', icon: FileText, defaultPage: true },
+  { command: 'explain', skillId: 'explain', title: '讲解内容', subtitle: '把难点讲明白', icon: BookOpen, defaultPage: true },
+  { command: 'quiz', skillId: 'quiz', title: '知识点出题', subtitle: '围绕知识点练一练', icon: ClipboardList, defaultPage: true },
+  { command: 'mindmap', skillId: 'mindmap', title: '思维导图', subtitle: '梳理章节脉络', icon: Waypoints, defaultPage: true },
+  { command: 'knowledge-graph', skillId: 'knowledge-graph', title: '知识图谱', subtitle: '发现知识间的联系', icon: Network, defaultPage: true },
+  { command: 'slides', skillId: 'slides', title: '生成课件', subtitle: '把知识变成课件', icon: FileSliders, defaultPage: true },
+  { command: 'video', skillId: 'video', title: '讲解视频', subtitle: '跟着讲解学一遍', icon: Video, defaultPage: true },
+  { command: 'topic-pack-author', skillId: 'topic-pack-author', title: '专题包制作', subtitle: '把资料做成讲解包', icon: LibraryBig, defaultPage: false },
+  { command: 'web-search', skillId: 'chat', title: '联网查资料', subtitle: '搜索并核对官网文档', icon: Globe, defaultPage: false },
+  { command: 'btw', skillId: 'chat', title: '旁支对话', subtitle: '另开小窗追问，不进入主线', icon: CornerDownLeft, defaultPage: false },
+];
+
+function commandQueryFromInput(value: string): string | null {
+  // 只要 / 后面还没有空格，就保持菜单打开；这样也能用中文标题或用途来筛选命令。
+  const match = /^\/(\S*)$/.exec(value);
+  return match ? match[1].toLowerCase() : null;
+}
+
+function slashCommandMatchRank(item: SlashCommand, query: string): number {
+  if (!query) return 0;
+  const command = item.command.toLowerCase();
+  if (command === query) return 0;
+  if (command.startsWith(query)) return 1;
+  if (command.includes(query)) return 2;
+  const title = item.title.toLowerCase();
+  if (title.startsWith(query)) return 3;
+  if (title.includes(query)) return 4;
+  return item.subtitle.toLowerCase().includes(query) ? 5 : -1;
+}
+
+function parseSlashCommand(value: string): { command: SlashCommand; rest: string } | null {
+  const match = /^\/([a-z][a-z0-9-]*)(?:\s+([\s\S]*))?$/i.exec(value.trim());
+  if (!match) return null;
+  const command = slashCommands.find(item => item.command === match[1].toLowerCase());
+  if (!command) return null;
+  return { command, rest: (match[2] || '').trim() };
+}
 
 interface Props {
   references: CourseReference[]; referenceQuestionId: number; onRemoveReference: (id: string) => void;
@@ -45,9 +81,6 @@ const SCALES = [0.85, 1, 1.15, 1.3, 1.45];
 export default function CopilotPanel(props: Props) {
   const { book, page, selectedText, contextArtifact, skills, messages, busy } = props;
   const { thinkingLevel, onThinkingLevel: setThinkingLevel } = props;
-  const [activeSkill, setActiveSkill] = useState<SkillId>('chat');
-  // 同一 skill 可能对应多个菜单项（联网查资料也走 chat），用菜单键决定标题与高亮。
-  const [activeMenu, setActiveMenu] = useState('chat');
   const [prompt, setPrompt] = useState('');
   const [scope, setScope] = useState<Scope>('none');
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -56,8 +89,9 @@ export default function CopilotPanel(props: Props) {
   const [templateId, setTemplateId] = useState('');
   const [knowledgeGraphDetail, setKnowledgeGraphDetail] = useState<KnowledgeGraphDetail>('overview');
   const [imageError, setImageError] = useState('');
-  // 课程工具改成输入框内的折叠菜单，默认收起，避免遮挡回答区。
+  // 斜杠命令菜单只跟随输入框里的命令前缀；选中后会写入 /命令 文本，不设置持久的工具状态。
   const [skillsOpen, setSkillsOpen] = useState(false);
+  const [commandIndex, setCommandIndex] = useState(0);
   // 本轮运行时按回车只暂存内容，用一次提示告诉用户"已经记住了"。
   const [queuedHint, setQueuedHint] = useState(false);
   // 思考内容按消息折叠，默认收起，需要时展开复盘推理过程。
@@ -70,19 +104,37 @@ export default function CopilotPanel(props: Props) {
   // 宽屏时头部并进顶栏，与教材工具栏同排；窄屏回退到面板内。
   const headerSlot = useHeaderSlot('header-copilot-slot');
   const compactHeader = useWideHeader() && Boolean(headerSlot);
-  const selectedInfo = skills.find(skill => skill.id === activeSkill);
-  const activeTitle = tools.find(tool => tool.menuKey === activeMenu)?.title || '自由问答';
   const connectedCount = skills.filter(skill => skill.available).length;
   const currentScope = scope;
   const pageRange = { start: Number(rangeStart), end: Number(rangeEnd) };
   const rangeError = currentScope === 'range' ? pageRangeError(pageRange, book.totalPages) : '';
   const scopeError = rangeError || (currentScope === 'selection' && !selectedText ? '请先在教材上拖选文字，或改用“指定页码”。' : '');
-  const textbookTask = ['slides', 'mindmap', 'knowledge-graph', 'video'].includes(activeSkill)
+  const trimmedPrompt = prompt.trim();
+  const parsedSlash = parseSlashCommand(trimmedPrompt);
+  const slashCommand = parsedSlash?.command;
+  const btwCommand = slashCommand?.command === 'btw';
+  const btwQuestion = btwCommand ? parsedSlash?.rest || '' : '';
+  const commandQuery = commandQueryFromInput(prompt);
+  const slashMenuOpen = skillsOpen && commandQuery !== null;
+  const filteredCommands = commandQuery !== null && skillsOpen
+    ? slashCommands
+      .map((command, order) => ({ command, order, rank: slashCommandMatchRank(command, commandQuery) }))
+      .filter(item => item.rank >= 0)
+      .sort((a, b) => a.rank - b.rank || a.order - b.order)
+      .map(item => item.command)
+    : [];
+  const highlightedIndex = filteredCommands.length ? Math.min(commandIndex, filteredCommands.length - 1) : 0;
+  const btwSendable = Boolean(btwCommand && btwQuestion && !scopeError);
+  // 工具命令只对本次请求生效。未选教材范围时借用当前页作为命令的默认范围，不改动范围选择。
+  const requestScope: Scope = slashCommand?.defaultPage && currentScope === 'none' ? 'page' : currentScope;
+  const turnSkillId = slashCommand?.skillId || 'chat';
+  const selectedInfo = skills.find(skill => skill.id === turnSkillId);
+  const textbookTask = ['slides', 'mindmap', 'knowledge-graph', 'video'].includes(turnSkillId)
     || ['slides', 'mindmap', 'knowledge-graph', 'video'].includes(contextArtifact?.kind || '');
 
   useEffect(() => {
     if (!props.referenceQuestionId) return;
-    setActiveSkill('chat'); setActiveMenu('chat'); setScope('none'); setSkillsOpen(false); input.current?.focus();
+    setScope('none'); setSkillsOpen(false); input.current?.focus();
   }, [props.referenceQuestionId]);
 
   useEffect(() => { if (selectedText) setScope('selection'); else setScope(current => current === 'selection' ? 'none' : current); }, [selectedText]);
@@ -113,7 +165,7 @@ export default function CopilotPanel(props: Props) {
     if (!element) return;
     element.style.height = 'auto';
     element.style.height = `${Math.min(element.scrollHeight, 150)}px`;
-  }, [prompt, activeSkill]);
+  }, [prompt]);
   useEffect(() => {
     const container = conversation.current;
     if (!container) return;
@@ -126,7 +178,7 @@ export default function CopilotPanel(props: Props) {
     observer.observe(container);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => { setPrompt(''); setScope('none'); setRangeStart(String(page)); setRangeEnd(String(page)); setActiveSkill('chat'); setTemplateId(''); setKnowledgeGraphDetail('overview'); setSkillsOpen(false); }, [book.id]);
+  useEffect(() => { setPrompt(''); setScope('none'); setRangeStart(String(page)); setRangeEnd(String(page)); setTemplateId(''); setKnowledgeGraphDetail('overview'); setSkillsOpen(false); }, [book.id]);
 
   // 本轮任务结束后把焦点交还输入框：用户常在生成过程中先把下一句想好，
   // 结束时直接回车就能发出去，不用再点一次鼠标。
@@ -140,33 +192,38 @@ export default function CopilotPanel(props: Props) {
     wasBusy.current = busy;
   }, [busy]);
 
-  // 工具菜单是浮层：点击外部或按 Esc 收起，否则会挡住输入框。
+  // 命令菜单是浮层：点击外部或按 Esc 收起；点回输入框不算外部。
   useEffect(() => {
     if (!skillsOpen) return;
-    const onPointerDown = (event: PointerEvent) => { if (!skillMenu.current?.contains(event.target as Node)) setSkillsOpen(false); };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (skillMenu.current?.contains(target) || target === input.current) return;
+      setSkillsOpen(false);
+    };
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setSkillsOpen(false); };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown); };
   }, [skillsOpen]);
 
-  function pickSkill(id: SkillId, preset: string, menuKey: string = id) {
-    setActiveSkill(id);
-    setActiveMenu(menuKey);
-    setPrompt(preset);
-    // 专题包制作与当前页无关，不自动把范围改成“当前页”。
-    if (id !== 'chat' && id !== 'topic-pack-author') setScope(current => current === 'none' ? 'page' : current);
-    setSkillsOpen(false);
-    input.current?.focus();
-  }
+  useEffect(() => {
+    if (!slashMenuOpen || !filteredCommands.length) return;
+    const activeId = `slash-command-${filteredCommands[highlightedIndex].command}`;
+    document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
+  }, [slashMenuOpen, commandQuery, highlightedIndex, filteredCommands.length]);
 
-  function clearSkill() {
-    const previous = tools.find(tool => tool.menuKey === activeMenu)?.prompt || '';
-    setActiveSkill('chat');
-    setActiveMenu('chat');
-    if (!prompt.trim() || prompt === previous) setPrompt('');
+  function insertSlashCommand(command: SlashCommand) {
+    const next = `/${command.command} `;
+    setPrompt(next);
+    setCommandIndex(0);
+    setQueuedHint(false);
     setSkillsOpen(false);
-    input.current?.focus();
+    requestAnimationFrame(() => {
+      const element = input.current;
+      if (!element) return;
+      element.focus();
+      element.setSelectionRange(next.length, next.length);
+    });
   }
 
   function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
@@ -184,18 +241,12 @@ export default function CopilotPanel(props: Props) {
       .catch(error => setImageError(error instanceof Error ? error.message : '图片处理失败，请重试。'));
   }
 
-  const trimmedPrompt = prompt.trim();
-  const btwCommand = /^\/btw(?:\s+([\s\S]*))?$/.exec(trimmedPrompt);
-  const btwQuestion = (btwCommand?.[1] || '').trim();
-  // 主线任务运行中仍可发送旁支提问；其它输入仍按原来的暂存方式等待本轮结束。
-  const btwSendable = Boolean(btwCommand && btwQuestion && !scopeError);
-
   function submit() {
-    // 单输入 / 只用于唤醒工具菜单，不能当成问题发出去。
-    if (skillsOpen && trimmedPrompt === '/') return;
+    // 菜单正在显示匹配项时，回车/Tab 先用于选择命令；无匹配项时输入的就是普通问题。
+    if (slashMenuOpen && filteredCommands.length) return;
     const message = trimmedPrompt || (props.images.length ? '请分析我附上的图片。' : '');
     if (!message || scopeError) return;
-    // /btw 旁支：用同样的上下文问一句，优先开独立小窗，不进主线对话。
+    // /btw 旁支：用当前范围、选文、资料和附件问一句，优先开独立小窗，不进主线对话。
     // 必须放在 busy 判断之前，才能在主对话生成期间继续使用。
     if (btwCommand) {
       if (!btwQuestion) { setImageError('在 /btw 后面写上想问的问题。'); return; }
@@ -203,10 +254,8 @@ export default function CopilotPanel(props: Props) {
       if (busy && !props.running) { setQueuedHint(true); return; }
       if (!props.onBtw) return;
       props.onBtw(btwQuestion, {
-        skillId: activeSkill, modeTitle: activeTitle, scope: currentScope,
+        skillId: 'chat', modeTitle: '自由问答', scope: currentScope,
         ...(currentScope === 'range' ? { pageRange } : {}),
-        ...(activeSkill === 'knowledge-graph' ? { knowledgeGraphDetail } : {}),
-        ...(activeSkill === 'slides' && templateId ? { templateId } : {}),
         images: props.images,
       });
       setPrompt('');
@@ -218,7 +267,7 @@ export default function CopilotPanel(props: Props) {
     // 本轮还在跑：保留已输入的文字并给出提示，不清空也不丢弃。
     if (busy && trimmedPrompt) { setImageError(''); setQueuedHint(true); return; }
     if (busy) return;
-    props.onSend(activeSkill, message, currentScope, activeSkill === 'knowledge-graph' ? knowledgeGraphDetail : undefined, activeSkill === 'slides' ? templateId || undefined : undefined, currentScope === 'range' ? pageRange : undefined, props.images);
+    props.onSend(turnSkillId, message, requestScope, slashCommand?.command === 'knowledge-graph' ? knowledgeGraphDetail : undefined, slashCommand?.command === 'slides' ? templateId || undefined : undefined, requestScope === 'range' ? pageRange : undefined, props.images);
     setPrompt('');
     setQueuedHint(false);
     setSkillsOpen(false);
@@ -238,10 +287,10 @@ export default function CopilotPanel(props: Props) {
         {messages.length === 0 ? <div className="copilot-welcome">
           <span className="welcome-spark"><Sparkles size={24} strokeWidth={1.5} /></span>
           <h2>带着问题，读懂这一页</h2>
-          <p>输入 / 切换学习工具，或选中教材中的内容，<br />把你的疑问留在这里。</p>
+          <p>默认自由问答。输入 / 调用一次工具，或选中教材中的内容，<br />把你的疑问留在这里。</p>
           <div className="starter-prompts">
-            <button onClick={() => { setActiveSkill('explain'); setActiveMenu('explain'); setPrompt('这部分内容的核心思想是什么？请用一个直观的例子解释。'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>这部分的核心思想是什么？<ArrowUpRight size={15} /></button>
-            <button onClick={() => { setActiveSkill('chat'); setActiveMenu('chat'); setPrompt('学习当前内容前，需要先掌握哪些知识？'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>我需要先掌握哪些知识？<ArrowUpRight size={15} /></button>
+            <button onClick={() => { setPrompt('/explain 这部分内容的核心思想是什么？请用一个直观的例子解释。'); setScope(current => current === 'none' ? 'page' : current); setSkillsOpen(false); input.current?.focus(); }}>这部分的核心思想是什么？<ArrowUpRight size={15} /></button>
+            <button onClick={() => { setPrompt('学习当前内容前，需要先掌握哪些知识？'); setScope(current => current === 'none' ? 'page' : current); setSkillsOpen(false); input.current?.focus(); }}>我需要先掌握哪些知识？<ArrowUpRight size={15} /></button>
           </div>
         </div> : <div className="messages" aria-live="polite">{messages.map(message => <article key={message.id} className={`message message-${message.role}`}>
           {message.role === 'assistant' && <div className="message-name"><Sparkles size={14} /> Copilot</div>}
@@ -290,18 +339,14 @@ export default function CopilotPanel(props: Props) {
       {contextArtifact && <div className="selection-context artifact-context"><FileSliders size={14} /><span title={contextArtifact.title}>正在讨论：{contextArtifact.title}</span><button className="icon-button" onClick={props.onClearArtifact} aria-label="清除资料上下文"><X size={14} /></button></div>}
       {selectedText && <div className="selection-context"><Quote size={14} /><span title={selectedText}>{currentScope === 'selection' ? '本轮选文：' : '已选文字（本轮未使用）：'}{selectedText}</span><button className="icon-button" onClick={props.onClearSelection} aria-label="清除选中内容"><X size={14} /></button></div>}
       <div className="composer">
-        {activeMenu !== 'chat' && <div className="composer-mode" role="status" title="当前学习工具。点击 × 回到自由问答，或在输入框单独输入 / 重新选择。">
-          <span>当前工具</span><strong>{activeTitle}</strong>
-          <button type="button" className="icon-button" onClick={clearSkill} aria-label="切回自由问答" title="切回自由问答"><X size={12} /></button>
-        </div>}
-        {activeSkill === 'slides' && <label className="slide-template-picker">课件模板
+        {slashCommand?.command === 'slides' && <label className="slide-template-picker">课件模板
           <select aria-label="课件模板" value={templateId} disabled={busy} onChange={event => setTemplateId(event.target.value)}>
             <option value="">沿用原模板 · 新建用白底深蓝</option>
             {selectedInfo?.templates?.map(template => <option key={template.id} value={template.id}>{template.title}</option>)}
           </select>
           {templateId && <small>{selectedInfo?.templates?.find(template => template.id === templateId)?.description}</small>}
         </label>}
-        <div className="composer-options">{activeSkill === 'knowledge-graph' && <label className="scope-picker knowledge-detail-picker" title="概览突出核心关系；详细展开范围内的概念与关系，并记录覆盖情况。"><select aria-label="知识图谱详细程度" value={knowledgeGraphDetail} onChange={event => setKnowledgeGraphDetail(event.target.value as KnowledgeGraphDetail)}><option value="overview">概览</option><option value="detailed">详细</option></select><ChevronDown size={12} /></label>}</div>
+        <div className="composer-options">{slashCommand?.command === 'knowledge-graph' && <label className="scope-picker knowledge-detail-picker" title="概览突出核心关系；详细展开范围内的概念与关系，并记录覆盖情况。"><select aria-label="知识图谱详细程度" value={knowledgeGraphDetail} onChange={event => setKnowledgeGraphDetail(event.target.value as KnowledgeGraphDetail)}><option value="overview">概览</option><option value="detailed">详细</option></select><ChevronDown size={12} /></label>}</div>
         {currentScope === 'range' && <fieldset className="page-range-picker" disabled={busy}>
           <legend>教材 PDF 页码</legend>
           <div><label>起始页<input type="number" inputMode="numeric" min="1" max={book.totalPages} step="1" aria-label="起始页" aria-invalid={Boolean(rangeError)} aria-describedby="page-range-note" value={rangeStart} onChange={event => setRangeStart(event.target.value)} /></label><span>—</span><label>结束页<input type="number" inputMode="numeric" min="1" max={book.totalPages} step="1" aria-label="结束页" aria-invalid={Boolean(rangeError)} aria-describedby="page-range-note" value={rangeEnd} onChange={event => setRangeEnd(event.target.value)} /></label></div>
@@ -309,23 +354,52 @@ export default function CopilotPanel(props: Props) {
         </fieldset>}
         {currentScope === 'selection' && !selectedText && <div className="selection-help"><p>在教材上拖选文字即可引用。连续多页或扫描教材，请用“指定页码”。</p><button className="text-button" onClick={props.onShowTextbook}>去教材选文字</button><button className="text-button" onClick={() => setScope('range')}>改用指定页码</button></div>}
         {currentScope === 'page' && <p className="scope-summary">本轮范围：PDF 第 {page} 页</p>}
-        <textarea ref={input} value={prompt} onChange={event => { const value = event.target.value; setPrompt(value); if (queuedHint) setQueuedHint(false); if (value === '/' && !busy) setSkillsOpen(true); else if (skillsOpen) setSkillsOpen(false); }} onPaste={handlePaste} className={busy && prompt.trim() && !btwCommand ? 'is-queued' : undefined} placeholder={props.images.length ? '关于这些图片，你想了解什么？' : busy ? '可以先写下一句；输入 /btw 旁支提问，主线任务不中断…' : activeMenu === 'chat' ? '关于这本教材，你想了解什么？输入 / 切换工具，/btw 旁支问答' : '补充你的要求…'} aria-label="向 Copilot 输入要求" title="可用 Ctrl+V 粘贴图片，或点教材工具栏的相机按钮添加当前页；输入 / 选择学习工具；输入 /btw 后可在主线运行时继续旁支提问" rows={1} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
+        <textarea ref={input} value={prompt}
+          onChange={event => {
+            const value = event.target.value;
+            setPrompt(value);
+            if (queuedHint) setQueuedHint(false);
+            setSkillsOpen(commandQueryFromInput(value) !== null);
+            setCommandIndex(0);
+          }}
+          onPaste={handlePaste}
+          className={busy && prompt.trim() && !btwCommand ? 'is-queued' : undefined}
+          placeholder={props.images.length ? '关于这些图片，你想了解什么？' : busy ? '可以先写下一句；输入 /btw 旁支提问，主线任务不中断…' : '关于这本教材，你想了解什么？输入 / 调用工具，默认自由问答'}
+          aria-label="向 Copilot 输入要求，输入斜杠可调用本次工具"
+          aria-controls={slashMenuOpen ? 'slash-command-menu' : undefined}
+          aria-activedescendant={slashMenuOpen && filteredCommands.length ? `slash-command-${filteredCommands[highlightedIndex].command}` : undefined}
+          title="可用 Ctrl+V 粘贴图片，或点教材工具栏的相机按钮添加当前页；输入 / 调用工具，工具只对本次提问生效；输入 /btw 可在主线运行时继续旁支提问"
+          rows={1}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return;
+            if (slashMenuOpen && filteredCommands.length) {
+              if (event.key === 'ArrowDown') { event.preventDefault(); setCommandIndex((highlightedIndex + 1) % filteredCommands.length); return; }
+              if (event.key === 'ArrowUp') { event.preventDefault(); setCommandIndex((highlightedIndex - 1 + filteredCommands.length) % filteredCommands.length); return; }
+              if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey) { event.preventDefault(); insertSlashCommand(filteredCommands[highlightedIndex]); return; }
+              if (event.key === 'Escape') { event.preventDefault(); setSkillsOpen(false); return; }
+            }
+            if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit(); }
+          }} />
         {props.images.length > 0 && <div className="image-attachments" aria-label="本轮图片附件">{props.images.map((image, index) => <div className="image-attachment" key={image.id}><img src={promptImageUrl(image)} alt={`本轮图片 ${index + 1}`} /><button type="button" className="image-attachment-remove" onClick={() => props.onRemoveImage(image.id)} aria-label={`移除图片 ${index + 1}`} title="移除图片"><X size={12} /></button></div>)}</div>}
         {imageError && <p className="image-attachment-error" role="alert">{imageError}</p>}
         {queuedHint && busy && !btwCommand && <p className="composer-queue-note" role="status">任务进行中，这段内容已暂存；本轮结束后按 Enter 即可发送。需要现在追问，可输入 /btw ... 另开旁支对话。</p>}
         {props.running && btwCommand && btwQuestion && !scopeError && <p className="composer-queue-note" role="status">旁支提问：按 Enter 发送，主线任务继续运行，回答不会进入主线对话。</p>}
-        <div className="composer-bottom"><div className="composer-options"><div className="skill-dropdown" ref={skillMenu}>
-          {skillsOpen && <div className="skill-menu" role="menu" aria-label="课程工具">{tools.map(tool => {
-            const pending = tool.id !== 'chat' && !skills.find(item => item.id === tool.id)?.available;
-            // 高亮只跟随菜单项，不再用 id 判断（chat 有两个入口）。
-            const selected = activeMenu === tool.menuKey;
-            return <button key={tool.menuKey} role="menuitemradio" aria-checked={selected} className={`skill-menu-item${selected ? ' active' : ''}`} disabled={busy} onClick={() => pickSkill(tool.id, tool.prompt, tool.menuKey)} title={pending ? `${tool.title}尚待接入，可以先填写要求` : tool.subtitle}>
-              <span className={`tool-icon tool-${tool.menuKey}`}><tool.icon size={16} /></span><span className="tool-copy"><strong>{tool.title}</strong><small>{tool.subtitle}</small></span>
-              {pending && <span className="pending-dot" aria-label="待接入" />}
-              {selected && <Check size={13} className="skill-menu-check" />}
-            </button>;
-          })}</div>}
-        </div><label className={`scope-picker thinking-picker${thinkingLevel === 'off' ? '' : ' is-active'}`} title="思考模式让模型先推理再作答，回答更稳但更慢；思考内容可在回答上方展开查看。"><Brain size={12} /><select aria-label="思考模式" value={thinkingLevel} disabled={busy} onChange={event => setThinkingLevel(event.target.value as ThinkingLevel)}><option value="off">不思考</option><option value="low">思考·低</option><option value="medium">思考·中</option><option value="high">思考·高</option></select><ChevronDown size={12} /></label><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => setScopeOpen(!scopeOpen)}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <>{btwSendable && <button className="send-button" onClick={submit} aria-label="发送旁支提问" title="发送旁支提问（Enter），主线任务继续运行"><ArrowUp size={19} /></button>}<button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button></> : <button className="send-button" onClick={submit} disabled={busy || skillsOpen || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
+        {slashCommand?.defaultPage && currentScope === 'none' && !busy && <p className="composer-queue-note" role="status">本次 /{slashCommand.command} 将按当前页处理，不改变你的范围设置。</p>}
+        {slashMenuOpen && <div className="skill-menu" ref={skillMenu}>
+          <div className="skill-menu-items" id="slash-command-menu" role="listbox" aria-label="斜杠命令">
+            {filteredCommands.length ? filteredCommands.map((command, index) => {
+              const pending = command.skillId !== 'chat' && !skills.find(item => item.id === command.skillId)?.available;
+              const selected = index === highlightedIndex;
+              return <button key={command.command} id={`slash-command-${command.command}`} type="button" role="option" aria-selected={selected} className={`skill-menu-item${selected ? ' active' : ''}`} onMouseEnter={() => setCommandIndex(index)} onClick={() => insertSlashCommand(command)} title={pending ? `${command.title}尚待接入，可以先填写要求` : command.subtitle}>
+                <span className={`tool-icon tool-${command.command}`}><command.icon size={16} /></span>
+                <span className="tool-copy"><strong><span className="skill-menu-command">/{command.command}</span><span className="skill-menu-title">{command.title}</span></strong><small>{command.subtitle}</small></span>
+                {pending && <span className="pending-dot" aria-label="待接入" />}
+              </button>;
+            }) : <div className="skill-menu-empty">没有匹配的命令；按 Enter 会作为普通问题发送。</div>}
+          </div>
+          <div className="skill-menu-note" role="note">工具只对本次提问生效，不影响默认的自由问答。</div>
+        </div>}
+        <div className="composer-bottom"><div className="composer-options"><label className={`scope-picker thinking-picker${thinkingLevel === 'off' ? '' : ' is-active'}`} title="思考模式让模型先推理再作答，回答更稳但更慢；思考内容可在回答上方展开查看。"><Brain size={12} /><select aria-label="思考模式" value={thinkingLevel} disabled={busy} onChange={event => setThinkingLevel(event.target.value as ThinkingLevel)}><option value="off">不思考</option><option value="low">思考·低</option><option value="medium">思考·中</option><option value="high">思考·高</option></select><ChevronDown size={12} /></label><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => setScopeOpen(!scopeOpen)}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <>{btwSendable && <button className="send-button" onClick={submit} aria-label="发送旁支提问" title="发送旁支提问（Enter），主线任务继续运行"><ArrowUp size={19} /></button>}<button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button></> : <button className="send-button" onClick={submit} disabled={busy || (slashMenuOpen && filteredCommands.length > 0) || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
       </div>
     </div>
   </aside>;
