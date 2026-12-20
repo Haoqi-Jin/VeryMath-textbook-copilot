@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, Globe, LibraryBig, LoaderCircle, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, Globe, LibraryBig, LoaderCircle, Maximize2, Minimize2, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History } from 'lucide-react';
 import type { Artifact, Book, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, PromptImage, Scope, SkillId, SkillInfo, ThinkingLevel } from '../lib/types';
 import type { BtwAnswer } from '../App';
 import { createPromptImage, PROMPT_IMAGE_LIMIT, promptImageUrl } from '../lib/image-attachments';
@@ -36,6 +36,7 @@ interface Props {
   onCloseBtw?: () => void;
   onStop: () => void; onReset: () => void; onHistory: () => void; onArtifact: (artifact: Artifact) => void; onSettings: () => void;
   scale: number; onScale: (next: number) => void;
+  copilotFocused: boolean; onToggleCopilotFocus: () => void;
 }
 
 // 对话区字号档位：0.85x 最紧凑，1.45x 最大。
@@ -211,7 +212,7 @@ export default function CopilotPanel(props: Props) {
 
   const header = (
     <header className="copilot-header">
-      <div className="copilot-header-actions"><div className="font-scale" role="group" aria-label="调整文字大小"><button className="icon-button" title="缩小文字" aria-label="缩小文字" onClick={() => props.onScale(SCALES[Math.max(0, SCALES.indexOf(props.scale) - 1)] ?? 1)} disabled={props.scale <= SCALES[0]}>A−</button><button className="icon-button" title="放大文字" aria-label="放大文字" onClick={() => props.onScale(SCALES[Math.min(SCALES.length - 1, SCALES.indexOf(props.scale) + 1)] ?? 1)} disabled={props.scale >= SCALES[SCALES.length - 1]}>A+</button></div><button className="icon-button" title="历史对话" aria-label="历史对话" onClick={props.onHistory} disabled={busy}><History size={17} /></button><button className="icon-button" title="新建对话" aria-label="新建对话" onClick={props.onReset} disabled={busy || !messages.length}><Plus size={19} /></button></div>
+      <div className="copilot-header-actions"><button className={`icon-button pane-max-button${props.copilotFocused ? ' is-active' : ''}`} title={props.copilotFocused ? '恢复 Copilot 与教材并排' : '最大化 Copilot'} aria-label={props.copilotFocused ? '恢复 Copilot 与教材并排' : '最大化 Copilot'} onClick={props.onToggleCopilotFocus}>{props.copilotFocused ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button><div className="font-scale" role="group" aria-label="调整文字大小"><button className="icon-button" title="缩小文字" aria-label="缩小文字" onClick={() => props.onScale(SCALES[Math.max(0, SCALES.indexOf(props.scale) - 1)] ?? 1)} disabled={props.scale <= SCALES[0]}>A−</button><button className="icon-button" title="放大文字" aria-label="放大文字" onClick={() => props.onScale(SCALES[Math.min(SCALES.length - 1, SCALES.indexOf(props.scale) + 1)] ?? 1)} disabled={props.scale >= SCALES[SCALES.length - 1]}>A+</button></div><button className="icon-button" title="历史对话" aria-label="历史对话" onClick={props.onHistory} disabled={busy}><History size={17} /></button><button className="icon-button" title="新建对话" aria-label="新建对话" onClick={props.onReset} disabled={busy || !messages.length}><Plus size={19} /></button></div>
     </header>
   );
 

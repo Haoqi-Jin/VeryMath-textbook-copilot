@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, Bookmark, Camera, ChevronLeft, ChevronRight, ExternalLink, LoaderCircle, Maximize, Minus, Plus, RotateCw } from 'lucide-react';
+import { AlertCircle, Bookmark, Camera, ChevronLeft, ChevronRight, ExternalLink, LoaderCircle, Maximize, Maximize2, Minimize2, Minus, Plus, RotateCw } from 'lucide-react';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
 import { EventBus, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -32,6 +32,8 @@ interface TextbookReaderProps {
   onToggleBookmark: () => void;
   theme: string;
   onTheme: (next: string) => void;
+  readerFocused: boolean;
+  onToggleReaderFocus: () => void;
 }
 
 async function readOutline(pdf: PDFDocumentProxy): Promise<Chapter[]> {
@@ -70,7 +72,7 @@ function pdfErrorMessage(error: unknown) {
   return '教材暂时无法显示，请重试，或在新窗口打开原 PDF。';
 }
 
-export default function TextbookReader({ book, page, navigationId, onPageChange, onVisiblePageChange, onDocumentReady, onTextChange, onSelectionChange, onCapturePage, bookmarked, onToggleBookmark, theme, onTheme }: TextbookReaderProps) {
+export default function TextbookReader({ book, page, navigationId, onPageChange, onVisiblePageChange, onDocumentReady, onTextChange, onSelectionChange, onCapturePage, bookmarked, onToggleBookmark, theme, onTheme, readerFocused, onToggleReaderFocus }: TextbookReaderProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const pagesRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<PDFViewer | null>(null);
@@ -545,6 +547,7 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
         <button type="button" className="reader-icon-button" aria-label="放大教材" title="放大" disabled={!viewerReady || displayScale >= 3} onClick={() => setZoom(Math.min(3, displayScale + 0.15))}><Plus size={16} /></button>
         <span className="reader-toolbar-divider" />
         <button type="button" className={`reader-fit-button${zoom === null ? ' is-active' : ''}`} title="适合宽度" aria-label="适合宽度" disabled={!viewerReady} onClick={() => setZoom(null)}><Maximize size={15} /><span>适合宽度</span></button>
+        <button type="button" className={`reader-icon-button pane-max-button${readerFocused ? ' is-active' : ''}`} title={readerFocused ? '恢复教材与 Copilot 并排' : '最大化教材'} aria-label={readerFocused ? '恢复教材与 Copilot 并排' : '最大化教材'} onClick={onToggleReaderFocus}>{readerFocused ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
         <ThemePicker theme={theme} onTheme={onTheme} />
         <button type="button" className="reader-icon-button reader-open-link" title="在 Edge 浏览器中打开原 PDF" aria-label="在 Edge 浏览器中打开原 PDF" onClick={() => void openExternal()}><ExternalLink size={15} /></button>
       </div>

@@ -81,6 +81,7 @@ export default function App() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState('');
   const [mobileView, setMobileView] = useState('reader');
+  const [paneFocus, setPaneFocus] = useState<'copilot' | 'reader' | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showBooks, setShowBooks] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -116,6 +117,8 @@ export default function App() {
     setCollapsed(new Set(book?.chapters.filter(item => item.level === 0).slice(1).map(item => item.id) || []));
   }, [book?.id]);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(''), 5000); return () => clearTimeout(timer); }, [toast]);
+  // 最大化 Copilot 时切换左侧标签，说明要回到教材/资料，自动恢复并排。
+  useEffect(() => { setPaneFocus(current => current === 'copilot' ? null : current); }, [activeTab]);
   useEffect(() => { if (showSettings) settingsDialog.current?.showModal(); else settingsDialog.current?.close(); }, [showSettings]);
   useEffect(() => { if (showBooks) booksDialog.current?.showModal(); else booksDialog.current?.close(); }, [showBooks]);
   useEffect(() => { if (showHelp) helpDialog.current?.showModal(); else helpDialog.current?.close(); }, [showHelp]);
@@ -194,7 +197,8 @@ export default function App() {
     setPage(Math.max(1, Math.min(next, book?.totalPages || next))); setPageNavigationId(value => value + 1); setSelectedText(''); setSelectionPages(null); setActiveTab('textbook'); setMobileView('reader');
     if (window.innerWidth < 900) setOutlineOpen(false);
   }
-  function openArtifact(artifact: Artifact) { setOpenTabs(current => current.includes(artifact.id) ? current : [...current, artifact.id]); setActiveTab(artifact.id); setContextArtifactId(artifact.id); setMobileView('reader'); }
+  function openArtifact(artifact: Artifact) { setOpenTabs(current => current.includes(artifact.id) ? current : [...current, artifact.id]); setActiveTab(artifact.id); setContextArtifactId(artifact.id); setMobileView('reader'); setPaneFocus(current => current === 'copilot' ? null : current); }
+  function selectReadingTab(tab: string) { setActiveTab(tab); setPaneFocus(current => current === 'copilot' ? null : current); }
   function closeTab(id: string) {
     setOpenTabs(current => current.filter(tab => tab !== id));
     if (contextArtifactId === id) setContextArtifactId(null);
@@ -377,20 +381,20 @@ export default function App() {
     });
   }, [workspace.savePreferences]);
 
-  return <div className={`app-shell ${outlineOpen ? '' : 'outline-closed'}`}>
+  return <div className={`app-shell ${outlineOpen ? '' : 'outline-closed'}${paneFocus ? ` focus-${paneFocus}` : ''}`}>
     <header className="app-header">
       <button className="brand" onClick={() => setShowBooks(true)} aria-label="打开课程书架"><span className="brand-mark"><img src="/brand-icon.png" alt="VeryMath" /></span></button>
       <div className="header-divider" />
       <button className="icon-button outline-open-button" aria-label="展开教材目录" onClick={() => setOutlineOpen(!outlineOpen)}><PanelLeft size={17} /></button>
       <button className="current-course" onClick={() => setShowBooks(true)}><BookOpen size={16} /><span>{book?.title || '我的课程'}</span><ChevronDown size={14} /></button>
       <nav className="header-tabs" aria-label="教材与学习资料">
-        <button className={`reading-tab ${activeTab === 'textbook' ? 'active' : ''}`} title="教材" aria-label="教材" onClick={() => setActiveTab('textbook')}><BookOpen size={16} /><span className="tab-label">教材</span></button>
-        <button className={`reading-tab ${activeTab === 'references' ? 'active' : ''}`} title="辅助资料" aria-label="辅助资料" onClick={() => { setActiveTab('references'); setContextArtifactId(null); }}><LibraryBig size={16} /><span className="tab-label">辅助资料</span></button>
-        <button className={`reading-tab ${activeTab === 'materials' ? 'active' : ''}`} title="学习资料" aria-label="学习资料" onClick={() => setActiveTab('materials')}><FolderOpen size={16} /><span className="tab-label">学习资料</span>{tabCount(artifacts.filter(item => !Object.values(sectionKinds).includes(item.kind as SectionKind)).length)}</button>
-        <button className={`reading-tab ${activeTab === 'mindmaps' ? 'active' : ''}`} title="思维导图" aria-label="思维导图" onClick={() => setActiveTab('mindmaps')}><Waypoints size={16} /><span className="tab-label">思维导图</span>{tabCount(artifacts.filter(item => item.kind === 'mindmap').length)}</button>
-        <button className={`reading-tab ${activeTab === 'knowledge-graphs' ? 'active' : ''}`} title="知识图谱" aria-label="知识图谱" onClick={() => setActiveTab('knowledge-graphs')}><Network size={16} /><span className="tab-label">知识图谱</span>{tabCount(artifacts.filter(item => item.kind === 'knowledge-graph').length)}</button>
-        <button className={`reading-tab ${activeTab === 'quizzes' ? 'active' : ''}`} title="练习卡片" aria-label="练习卡片" onClick={() => setActiveTab('quizzes')}><FileText size={16} /><span className="tab-label">练习卡片</span>{tabCount(artifacts.filter(item => item.kind === 'quiz').length)}</button>
-        <button className={`reading-tab ${activeTab === 'slides' ? 'active' : ''}`} title="课件" aria-label="课件" onClick={() => setActiveTab('slides')}><Presentation size={16} /><span className="tab-label">课件</span>{tabCount(artifacts.filter(item => item.kind === 'slides').length)}</button>
+        <button className={`reading-tab ${activeTab === 'textbook' ? 'active' : ''}`} title="教材" aria-label="教材" onClick={() => selectReadingTab('textbook')}><BookOpen size={16} /><span className="tab-label">教材</span></button>
+        <button className={`reading-tab ${activeTab === 'references' ? 'active' : ''}`} title="辅助资料" aria-label="辅助资料" onClick={() => { selectReadingTab('references'); setContextArtifactId(null); }}><LibraryBig size={16} /><span className="tab-label">辅助资料</span></button>
+        <button className={`reading-tab ${activeTab === 'materials' ? 'active' : ''}`} title="学习资料" aria-label="学习资料" onClick={() => selectReadingTab('materials')}><FolderOpen size={16} /><span className="tab-label">学习资料</span>{tabCount(artifacts.filter(item => !Object.values(sectionKinds).includes(item.kind as SectionKind)).length)}</button>
+        <button className={`reading-tab ${activeTab === 'mindmaps' ? 'active' : ''}`} title="思维导图" aria-label="思维导图" onClick={() => selectReadingTab('mindmaps')}><Waypoints size={16} /><span className="tab-label">思维导图</span>{tabCount(artifacts.filter(item => item.kind === 'mindmap').length)}</button>
+        <button className={`reading-tab ${activeTab === 'knowledge-graphs' ? 'active' : ''}`} title="知识图谱" aria-label="知识图谱" onClick={() => selectReadingTab('knowledge-graphs')}><Network size={16} /><span className="tab-label">知识图谱</span>{tabCount(artifacts.filter(item => item.kind === 'knowledge-graph').length)}</button>
+        <button className={`reading-tab ${activeTab === 'quizzes' ? 'active' : ''}`} title="练习卡片" aria-label="练习卡片" onClick={() => selectReadingTab('quizzes')}><FileText size={16} /><span className="tab-label">练习卡片</span>{tabCount(artifacts.filter(item => item.kind === 'quiz').length)}</button>
+        <button className={`reading-tab ${activeTab === 'slides' ? 'active' : ''}`} title="课件" aria-label="课件" onClick={() => selectReadingTab('slides')}><Presentation size={16} /><span className="tab-label">课件</span>{tabCount(artifacts.filter(item => item.kind === 'slides').length)}</button>
         <span className="header-tab-sep" />
         <button className="icon-button settings-button" title="工作区设置" aria-label="工作区设置" onClick={() => setShowSettings(true)}><Settings2 size={17} /></button>
         {openTabs.map(id => { const artifact = artifacts.find(item => item.id === id); return artifact ? <div className={`result-tab ${activeTab === id ? 'active' : ''}`} key={id}><button title={artifact.title} onClick={() => openArtifact(artifact)}>{artifact.title}</button><button aria-label={`关闭${artifact.title}`} onClick={() => closeTab(id)}><X size={12} /></button></div> : null; })}
@@ -406,7 +410,7 @@ export default function App() {
     {(workspace.saveError || workspace.warnings.length > 0) && <div className="storage-warning" role="alert"><AlertCircle size={16} /><span>{workspace.saveError || workspace.warnings.join(' ')}</span>{workspace.saveError && <button onClick={() => void workspace.flush().catch(() => { })}>重试保存</button>}</div>}
     <nav className="mobile-tabs" aria-label="切换工作区域"><button className={mobileView === 'reader' ? 'active' : ''} onClick={() => setMobileView('reader')}><BookOpen size={16} />教材阅读</button><button className={mobileView === 'copilot' ? 'active' : ''} onClick={() => setMobileView('copilot')}><Sparkles size={16} />Copilot</button></nav>
 
-    <div ref={columns.workspaceRef} style={columns.style} inert={workspace.switching || moving} aria-busy={workspace.switching || moving} className={`workspace ${outlineOpen ? '' : 'outline-closed'} mobile-${mobileView} ${columns.dragging ? 'is-resizing' : ''}`}>
+    <div ref={columns.workspaceRef} style={columns.style} inert={workspace.switching || moving} aria-busy={workspace.switching || moving} className={`workspace ${outlineOpen ? '' : 'outline-closed'} ${paneFocus ? `focus-${paneFocus}` : ''} mobile-${mobileView} ${columns.dragging ? 'is-resizing' : ''}`}>
       {columns.resizers}
       {outlineOpen && <div className="outline-scrim" onClick={() => setOutlineOpen(false)} />}
       <aside id="course-outline" className="outline-panel" aria-label="教材目录">
@@ -431,8 +435,8 @@ export default function App() {
 
       <main id="course-reading" className="reading-panel">
         {book ? <>
-          <div className={`reader-mount ${activeTab === 'textbook' ? '' : 'hidden'}`}><TextbookReader theme={theme} onTheme={setTheme} book={book} page={page} navigationId={pageNavigationId} onPageChange={goToPage} onVisiblePageChange={visiblePageChanged} onDocumentReady={documentReady} onTextChange={textReady} onSelectionChange={selectionReady} onCapturePage={blob => void addPromptImageBlob(blob)} bookmarked={bookmarks.includes(page)} onToggleBookmark={() => { setBookmarks(current => current.includes(page) ? current.filter(number => number !== page) : [...current, page]); setToast(bookmarks.includes(page) ? '已移除书签。' : `已收藏第 ${page} 页。`); }} /></div>
-          <div className={`reader-mount ${activeTab === 'references' ? '' : 'hidden'}`}><CourseReferences key={book.id} book={book} busy={agentBusy || workspace.switching || moving || importing} onWorkingChange={setReferencesWorking} selected={selectedReferences} onSelect={setSelectedReferences} onAsk={() => { setContextArtifactId(null); clearSelection(); setReferenceQuestionId(value => value + 1); setMobileView('copilot'); }} /></div>
+          <div className={`reader-mount ${activeTab === 'textbook' ? '' : 'hidden'}`}><TextbookReader theme={theme} onTheme={setTheme} book={book} page={page} navigationId={pageNavigationId} onPageChange={goToPage} onVisiblePageChange={visiblePageChanged} onDocumentReady={documentReady} onTextChange={textReady} onSelectionChange={selectionReady} onCapturePage={blob => void addPromptImageBlob(blob)} bookmarked={bookmarks.includes(page)} onToggleBookmark={() => { setBookmarks(current => current.includes(page) ? current.filter(number => number !== page) : [...current, page]); setToast(bookmarks.includes(page) ? '已移除书签。' : `已收藏第 ${page} 页。`); }} readerFocused={paneFocus === 'reader'} onToggleReaderFocus={() => setPaneFocus(current => current === 'reader' ? null : 'reader')} /></div>
+          <div className={`reader-mount ${activeTab === 'references' ? '' : 'hidden'}`}><CourseReferences key={book.id} book={book} busy={agentBusy || workspace.switching || moving || importing} onWorkingChange={setReferencesWorking} selected={selectedReferences} onSelect={setSelectedReferences} onAsk={() => { setContextArtifactId(null); clearSelection(); setReferenceQuestionId(value => value + 1); setMobileView('copilot'); setPaneFocus(current => current === 'reader' ? null : current); }} /></div>
           {(['materials', 'mindmaps', 'knowledge-graphs', 'quizzes', 'slides'] as ReaderSection[]).includes(activeTab as ReaderSection) && <MaterialsLibrary artifacts={artifacts} kind={sectionKind(activeTab as ReaderSection)} excludeKinds={activeTab === 'materials' ? Object.values(sectionKinds) : undefined} book={book} onOpen={openArtifact}>{activeTab === 'materials' ? <OutputsBrowser courseId={book.id}/> : null}</MaterialsLibrary>}
           {activeArtifact && <ArtifactViewer key={activeArtifact.id} artifact={activeArtifact} onPage={goToPage} book={book} onQuizAction={busy || workspace.switching || moving ? undefined : (question, answer, action) => {
             setContextArtifactId(activeArtifact.id);
@@ -444,7 +448,7 @@ export default function App() {
         </> : <div className="boot-state">{bootError ? <><BookOpen size={36} /><h2>先打开一本教材</h2><p>{bootError}</p><button className="primary-button" onClick={() => fileInput.current?.click()}><Upload size={16} />导入 PDF</button></> : <><LoaderCircle className="spin" size={28} /><p>正在准备你的课程空间…</p></>}</div>}
       </main>
 
-      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || workspace.switching || moving} running={agentBusy} images={promptImages} onAddImage={addPromptImage} onRemoveImage={removePromptImage} thinkingLevel={thinkingLevel} onThinkingLevel={setThinkingLevel} btw={btw} btwBusy={btwBusy} onBtw={(prompt, scope, range, images) => void runBtw(prompt, scope, range, images)} onCloseBtw={() => { btwController.current?.abort(); btwController.current = null; setBtwBusy(false); setBtw(null); }} onSend={(id, prompt, scope, detail, template, range, images) => void sendSkill(id, prompt, scope, detail, template, undefined, range, images)} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onSettings={() => setShowSettings(true)} />}
+      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); setPaneFocus(current => current === 'copilot' ? null : current); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || workspace.switching || moving} running={agentBusy} images={promptImages} onAddImage={addPromptImage} onRemoveImage={removePromptImage} thinkingLevel={thinkingLevel} onThinkingLevel={setThinkingLevel} btw={btw} btwBusy={btwBusy} onBtw={(prompt, scope, range, images) => void runBtw(prompt, scope, range, images)} onCloseBtw={() => { btwController.current?.abort(); btwController.current = null; setBtwBusy(false); setBtw(null); }} onSend={(id, prompt, scope, detail, template, range, images) => void sendSkill(id, prompt, scope, detail, template, undefined, range, images)} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onSettings={() => setShowSettings(true)} copilotFocused={paneFocus === 'copilot'} onToggleCopilotFocus={() => setPaneFocus(current => current === 'copilot' ? null : 'copilot')} />}
     </div>
 
     <dialog className="settings-dialog" ref={settingsDialog} onCancel={() => setShowSettings(false)} onClick={event => { if (event.target === event.currentTarget) setShowSettings(false); }}>

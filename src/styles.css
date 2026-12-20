@@ -555,6 +555,47 @@ textarea {
    display: none
 }
 
+/* 单栏专注模式：最大化 Copilot 或教材，隐藏另一侧及其拖拽条。 */
+@media(min-width:701px) {
+   .workspace.focus-copilot {
+      grid-template-columns: minmax(0, 1fr)
+   }
+
+   .workspace.focus-copilot > .outline-panel,
+   .workspace.focus-copilot > .reading-panel,
+   .workspace.focus-copilot > .column-resizer,
+   .workspace.focus-copilot > .outline-scrim {
+      display: none
+   }
+
+   .workspace.focus-copilot > .copilot-panel {
+      border-left: 0
+   }
+
+   .workspace.focus-reader {
+      grid-template-columns: var(--sidebar-width) minmax(0, 1fr)
+   }
+
+   .workspace.focus-reader.outline-closed {
+      grid-template-columns: minmax(0, 1fr)
+   }
+
+   .workspace.focus-reader > .copilot-panel,
+   .workspace.focus-reader > .column-resizer-copilot {
+      display: none
+   }
+
+   .app-shell.focus-copilot #header-reader-slot,
+   .app-shell.focus-reader #header-copilot-slot {
+      display: none
+   }
+}
+
+.pane-max-button.is-active {
+   color: var(--accent);
+   background: var(--surface-muted)
+}
+
 .outline-panel {
    display: flex;
    flex-direction: column;
@@ -2602,7 +2643,8 @@ dialog::backdrop {
    }
 
    .import-button,
-   .settings-button {
+   .settings-button,
+   .pane-max-button {
       display: none
    }
 
