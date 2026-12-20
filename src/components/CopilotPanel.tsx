@@ -42,7 +42,7 @@ interface Props {
 const SCALES = [0.85, 1, 1.15, 1.3, 1.45];
 
 export default function CopilotPanel(props: Props) {
-  const { book, page, chapter, selectedText, contextArtifact, skills, messages, busy } = props;
+  const { book, page, selectedText, contextArtifact, skills, messages, busy } = props;
   const { thinkingLevel, onThinkingLevel: setThinkingLevel } = props;
   const [activeSkill, setActiveSkill] = useState<SkillId>('chat');
   // 同一 skill 可能对应多个菜单项（联网查资料也走 chat），用菜单键决定标题与高亮。
@@ -211,7 +211,6 @@ export default function CopilotPanel(props: Props) {
 
   const header = (
     <header className="copilot-header">
-      <div className="context-card"><BookOpen size={15} /><div><span>正在一起阅读</span><strong>{chapter?.title || book.title}</strong></div></div>
       <div className="copilot-header-actions"><div className="font-scale" role="group" aria-label="调整文字大小"><button className="icon-button" title="缩小文字" aria-label="缩小文字" onClick={() => props.onScale(SCALES[Math.max(0, SCALES.indexOf(props.scale) - 1)] ?? 1)} disabled={props.scale <= SCALES[0]}>A−</button><button className="icon-button" title="放大文字" aria-label="放大文字" onClick={() => props.onScale(SCALES[Math.min(SCALES.length - 1, SCALES.indexOf(props.scale) + 1)] ?? 1)} disabled={props.scale >= SCALES[SCALES.length - 1]}>A+</button></div><button className="icon-button" title="历史对话" aria-label="历史对话" onClick={props.onHistory} disabled={busy}><History size={17} /></button><button className="icon-button" title="新建对话" aria-label="新建对话" onClick={props.onReset} disabled={busy || !messages.length}><Plus size={19} /></button></div>
     </header>
   );

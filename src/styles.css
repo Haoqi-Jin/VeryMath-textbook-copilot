@@ -2902,7 +2902,8 @@ dialog::backdrop {
    display: flex;
    align-items: center;
    gap: 2px;
-   flex-shrink: 0
+   flex-shrink: 0;
+   margin-left: auto
 }
 
 .storage-location {
