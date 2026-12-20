@@ -1753,6 +1753,35 @@ textarea {
    padding: 8px 0
 }
 
+.message-actions {
+   display: flex;
+   align-items: center;
+   margin-top: 7px
+}
+
+.message-regenerate {
+   display: inline-flex;
+   align-items: center;
+   gap: 4px;
+   padding: 2px 5px;
+   border: 0;
+   border-radius: 4px;
+   background: none;
+   color: var(--muted);
+   font-size: 11px;
+   cursor: pointer
+}
+
+.message-regenerate:hover:not(:disabled) {
+   color: var(--accent);
+   background: var(--surface-muted)
+}
+
+.message-regenerate:disabled {
+   opacity: .45;
+   cursor: default
+}
+
 .message-error {
    display: flex;
    align-items: flex-start;

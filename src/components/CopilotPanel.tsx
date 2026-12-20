@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, Globe, LibraryBig, LoaderCircle, Maximize2, Minimize2, MessageCircle, Network, Plus, Quote, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, Globe, LibraryBig, LoaderCircle, Maximize2, Minimize2, MessageCircle, Network, Plus, Quote, RotateCw, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History } from 'lucide-react';
 import type { Artifact, Book, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, PromptImage, Scope, SkillId, SkillInfo, ThinkingLevel } from '../lib/types';
 import type { BtwAnswer } from '../App';
 import { createPromptImage, PROMPT_IMAGE_LIMIT, promptImageUrl } from '../lib/image-attachments';
@@ -34,7 +34,7 @@ interface Props {
   btw?: BtwAnswer | null; btwBusy?: boolean;
   onBtw?: (prompt: string, scope: Scope, pageRange?: PageRange, images?: PromptImage[]) => void;
   onCloseBtw?: () => void;
-  onStop: () => void; onReset: () => void; onHistory: () => void; onArtifact: (artifact: Artifact) => void; onSettings: () => void;
+  onStop: () => void; onReset: () => void; onHistory: () => void; onArtifact: (artifact: Artifact) => void; onRegenerate: (messageId: string) => void; onSettings: () => void;
   scale: number; onScale: (next: number) => void;
   copilotFocused: boolean; onToggleCopilotFocus: () => void;
 }
@@ -245,6 +245,9 @@ export default function CopilotPanel(props: Props) {
           {(message.status === 'error' || message.status === 'stopped') && <div className="message-error"><AlertCircle size={15} /><span>{message.progress || '暂时无法完成，请稍后重试。'}</span></div>}
           {message.artifacts?.map(artifact => <button className="artifact-message" key={artifact.id} onClick={() => props.onArtifact(artifact)}><FileSliders size={18} /><span>{artifact.title}<small>点击在左侧查看</small></span><ArrowUpRight size={16} /></button>)}
           {message.status === 'done' && !message.content && !message.artifacts?.length && <div className="message-progress"><Check size={14} />已完成</div>}
+          {message.role === 'assistant' && message.status !== 'running' && !message.artifacts?.length && <div className="message-actions">
+            <button type="button" className="message-regenerate" disabled={busy || Boolean(message.request?.imageCount)} title={message.request?.imageCount ? '这条回答用到图片，请重新添加图片后发送' : '按原问题重新生成，替换这条回答'} onClick={() => props.onRegenerate(message.id)}><RotateCw size={12} />重新生成</button>
+          </div>}
         </article>)}</div>}
       </div>
       {showScrollToBottom && <button className="copilot-scroll-to-bottom" onClick={scrollConversationToBottom} aria-label="回到底部" title="回到底部"><ArrowDown size={15} />回到底部</button>}

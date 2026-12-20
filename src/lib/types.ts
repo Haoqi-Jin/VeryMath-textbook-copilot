@@ -178,6 +178,23 @@ export type SkillEvent =
   | { type: 'done' }
   | { type: 'error'; message: string };
 
+/** 发送时的请求快照，用于“原地重新生成”：即使之后切换页码或选文，也能按原问题重跑。 */
+export interface MessageRequest {
+  skillId: SkillId;
+  prompt: string;
+  scope: Scope;
+  page: number;
+  pageRange?: PageRange;
+  referenceIds: string[];
+  selectedText?: string;
+  pageText?: string;
+  knowledgeGraphDetail?: KnowledgeGraphDetail;
+  templateId?: string;
+  artifactId?: string;
+  thinkingLevel?: ThinkingLevel;
+  imageCount?: number;
+}
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
@@ -190,4 +207,5 @@ export interface Message {
   artifacts?: Artifact[];
   /** 模型原生思考内容；只有开启了思考模式的模型才会产生。 */
   thinking?: string;
+  request?: MessageRequest;
 }
