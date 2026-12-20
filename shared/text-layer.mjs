@@ -26,7 +26,7 @@ export function looksGarbledPage(text) {
   if (ratio > GARBLED_RATIO
     && (compact.match(/[\x21-\x7e]/g) || []).length / compact.length < 0.75
     && (compact.match(/[\u4e00-\u9fff]/g) || []).length / compact.length < 0.06) return true;
-  return distinct >= 6 && visible.length / compact.length > 0.008;
+  return distinct >= 6 && visible.length / compact.length > 0.002;
 }
 
 // 选中的一小段文字：长度短，按比例判断。正常中文/英文选文不会出现 Latin-1 异样字符；
