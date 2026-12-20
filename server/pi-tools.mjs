@@ -48,12 +48,22 @@ export function createPiTools(context) {
     const pending = (source.pages || []).filter(page => !page.transcriptionTried
       && (page.needsVisualReading || looksGarbledPage(page.text)));
     if (!pending.length) return { transcribed: 0, message: '' };
-    const apiKey = await visionApiKey();
+    const cacheDir = resolve(outputsDir, '.rag', 'ocr-cache');
+    let apiKey;
     let transcribed = 0;
     const notes = [];
     for (const page of pending) {
       if (signal?.aborted) throw signal.reason;
-      const result = await transcribePdfPage({ pdfPath: textbookPath, page: page.page, apiKey, signal });
+      // 建索引时已经转写过的页直接复用缓存，避免每读一次教材又计一次视觉模型费用。
+      let result;
+      try {
+        const cached = JSON.parse(await readFile(resolve(cacheDir, `${page.page}.json`), 'utf8'));
+        if (cached?.text) result = { text: cached.text, source: cached.source || 'ocr', notes: cached.notes || [] };
+      } catch { /* 没有缓存就现转写 */ }
+      if (!result) {
+        apiKey ||= await visionApiKey();
+        result = await transcribePdfPage({ pdfPath: textbookPath, page: page.page, apiKey, signal });
+      }
       page.transcriptionTried = true;
       if (result.text) {
         page.text = result.text;
