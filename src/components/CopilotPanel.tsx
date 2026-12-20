@@ -159,6 +159,15 @@ export default function CopilotPanel(props: Props) {
     input.current?.focus();
   }
 
+  function clearSkill() {
+    const previous = tools.find(tool => tool.menuKey === activeMenu)?.prompt || '';
+    setActiveSkill('chat');
+    setActiveMenu('chat');
+    if (!prompt.trim() || prompt === previous) setPrompt('');
+    setSkillsOpen(false);
+    input.current?.focus();
+  }
+
   function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
     const files = Array.from(event.clipboardData.items)
       .filter(item => item.type.startsWith('image/'))
@@ -175,6 +184,8 @@ export default function CopilotPanel(props: Props) {
   }
 
   function submit() {
+    // 单输入 / 只用于唤醒工具菜单，不能当成问题发出去。
+    if (skillsOpen && prompt.trim() === '/') return;
     // 本轮还在跑：保留已输入的文字并给出提示，不清空也不丢弃。
     if (busy && prompt.trim()) { setImageError(''); setQueuedHint(true); return; }
     const message = prompt.trim() || (props.images.length ? '请分析我附上的图片。' : '');
@@ -213,7 +224,7 @@ export default function CopilotPanel(props: Props) {
         {messages.length === 0 ? <div className="copilot-welcome">
           <span className="welcome-spark"><Sparkles size={24} strokeWidth={1.5} /></span>
           <h2>带着问题，读懂这一页</h2>
-          <p>在输入框左下角切换学习工具，或选中教材中的内容，<br />把你的疑问留在这里。</p>
+          <p>输入 / 切换学习工具，或选中教材中的内容，<br />把你的疑问留在这里。</p>
           <div className="starter-prompts">
             <button onClick={() => { setActiveSkill('explain'); setActiveMenu('explain'); setPrompt('这部分内容的核心思想是什么？请用一个直观的例子解释。'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>这部分的核心思想是什么？<ArrowUpRight size={15} /></button>
             <button onClick={() => { setActiveSkill('chat'); setActiveMenu('chat'); setPrompt('学习当前内容前，需要先掌握哪些知识？'); setScope(current => current === 'none' ? 'page' : current); input.current?.focus(); }}>我需要先掌握哪些知识？<ArrowUpRight size={15} /></button>
@@ -262,6 +273,10 @@ export default function CopilotPanel(props: Props) {
       {contextArtifact && <div className="selection-context artifact-context"><FileSliders size={14} /><span title={contextArtifact.title}>正在讨论：{contextArtifact.title}</span><button className="icon-button" onClick={props.onClearArtifact} aria-label="清除资料上下文"><X size={14} /></button></div>}
       {selectedText && <div className="selection-context"><Quote size={14} /><span title={selectedText}>{currentScope === 'selection' ? '本轮选文：' : '已选文字（本轮未使用）：'}{selectedText}</span><button className="icon-button" onClick={props.onClearSelection} aria-label="清除选中内容"><X size={14} /></button></div>}
       <div className="composer">
+        {activeMenu !== 'chat' && <div className="composer-mode" role="status" title="当前学习工具。点击 × 回到自由问答，或在输入框单独输入 / 重新选择。">
+          <span>当前工具</span><strong>{activeTitle}</strong>
+          <button type="button" className="icon-button" onClick={clearSkill} aria-label="切回自由问答" title="切回自由问答"><X size={12} /></button>
+        </div>}
         {activeSkill === 'slides' && <label className="slide-template-picker">课件模板
           <select aria-label="课件模板" value={templateId} disabled={busy} onChange={event => setTemplateId(event.target.value)}>
             <option value="">沿用原模板 · 新建用白底深蓝</option>
@@ -277,12 +292,11 @@ export default function CopilotPanel(props: Props) {
         </fieldset>}
         {currentScope === 'selection' && !selectedText && <div className="selection-help"><p>在教材上拖选文字即可引用。连续多页或扫描教材，请用“指定页码”。</p><button className="text-button" onClick={props.onShowTextbook}>去教材选文字</button><button className="text-button" onClick={() => setScope('range')}>改用指定页码</button></div>}
         {currentScope === 'page' && <p className="scope-summary">本轮范围：PDF 第 {page} 页</p>}
-        <textarea ref={input} value={prompt} onChange={event => { setPrompt(event.target.value); if (queuedHint) setQueuedHint(false); }} onPaste={handlePaste} className={busy && prompt.trim() ? 'is-queued' : undefined} placeholder={props.images.length ? '关于这些图片，你想了解什么？' : busy ? '可以先写下一句，本轮结束后按 Enter 发送…' : activeSkill === 'chat' ? '关于这本教材，你想了解什么？以 /btw 开头可开一次不进主线的旁支问答' : '补充你的要求…'} aria-label="向 Copilot 输入要求" title="可用 Ctrl+V 粘贴图片，或点教材工具栏的相机按钮添加当前页；输入 /btw 提问会开一次不进主线的旁支对话" rows={1} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
+        <textarea ref={input} value={prompt} onChange={event => { const value = event.target.value; setPrompt(value); if (queuedHint) setQueuedHint(false); if (value === '/' && !busy) setSkillsOpen(true); else if (skillsOpen) setSkillsOpen(false); }} onPaste={handlePaste} className={busy && prompt.trim() ? 'is-queued' : undefined} placeholder={props.images.length ? '关于这些图片，你想了解什么？' : busy ? '可以先写下一句，本轮结束后按 Enter 发送…' : activeMenu === 'chat' ? '关于这本教材，你想了解什么？输入 / 切换工具，/btw 旁支问答' : '补充你的要求…'} aria-label="向 Copilot 输入要求" title="可用 Ctrl+V 粘贴图片，或点教材工具栏的相机按钮添加当前页；输入 / 选择学习工具，输入 /btw 可开旁支问答" rows={1} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
         {props.images.length > 0 && <div className="image-attachments" aria-label="本轮图片附件">{props.images.map((image, index) => <div className="image-attachment" key={image.id}><img src={promptImageUrl(image)} alt={`本轮图片 ${index + 1}`} /><button type="button" className="image-attachment-remove" onClick={() => props.onRemoveImage(image.id)} aria-label={`移除图片 ${index + 1}`} title="移除图片"><X size={12} /></button></div>)}</div>}
         {imageError && <p className="image-attachment-error" role="alert">{imageError}</p>}
         {queuedHint && busy && <p className="composer-queue-note" role="status">任务进行中，这段内容已暂存；本轮结束后按 Enter 即可发送。</p>}
         <div className="composer-bottom"><div className="composer-options"><div className="skill-dropdown" ref={skillMenu}>
-          <button className={`skill-trigger${skillsOpen ? ' open' : ''}`} disabled={busy} aria-haspopup="menu" aria-expanded={skillsOpen} title="切换课程工具" onClick={() => setSkillsOpen(open => !open)}><Sparkles size={12} /><span>{activeTitle}</span><ChevronDown size={12} className={skillsOpen ? 'flip-up' : ''} /></button>
           {skillsOpen && <div className="skill-menu" role="menu" aria-label="课程工具">{tools.map(tool => {
             const pending = tool.id !== 'chat' && !skills.find(item => item.id === tool.id)?.available;
             // 高亮只跟随菜单项，不再用 id 判断（chat 有两个入口）。
@@ -293,7 +307,7 @@ export default function CopilotPanel(props: Props) {
               {selected && <Check size={13} className="skill-menu-check" />}
             </button>;
           })}</div>}
-        </div><label className={`scope-picker thinking-picker${thinkingLevel === 'off' ? '' : ' is-active'}`} title="思考模式让模型先推理再作答，回答更稳但更慢；思考内容可在回答上方展开查看。"><Brain size={12} /><select aria-label="思考模式" value={thinkingLevel} disabled={busy} onChange={event => setThinkingLevel(event.target.value as ThinkingLevel)}><option value="off">不思考</option><option value="low">思考·低</option><option value="medium">思考·中</option><option value="high">思考·高</option></select><ChevronDown size={12} /></label><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => setScopeOpen(!scopeOpen)}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button> : <button className="send-button" onClick={submit} disabled={busy || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
+        </div><label className={`scope-picker thinking-picker${thinkingLevel === 'off' ? '' : ' is-active'}`} title="思考模式让模型先推理再作答，回答更稳但更慢；思考内容可在回答上方展开查看。"><Brain size={12} /><select aria-label="思考模式" value={thinkingLevel} disabled={busy} onChange={event => setThinkingLevel(event.target.value as ThinkingLevel)}><option value="off">不思考</option><option value="low">思考·低</option><option value="medium">思考·中</option><option value="high">思考·高</option></select><ChevronDown size={12} /></label><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => setScopeOpen(!scopeOpen)}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button> : <button className="send-button" onClick={submit} disabled={busy || skillsOpen || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
       </div>
     </div>
   </aside>;
