@@ -112,6 +112,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
       ...(seed.skillId === 'knowledge-graph' ? { knowledgeGraphDetail: seed.knowledgeGraphDetail || 'overview' } : {}),
       selectedText: seed.selectedText, pageText: seed.pageText, prompt: question, artifact: seed.artifact, thinkingLevel: seed.thinkingLevel,
       ...(seed.images.length ? { images: seed.images.map(({ mimeType, data }) => ({ mimeType, data })) } : {}),
+      branch: true,
       history,
     };
     void runSkill(request, event => {

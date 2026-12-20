@@ -90,6 +90,9 @@ function checkRequest(request) {
   if (request.thinkingLevel !== undefined && !['off', 'low', 'medium', 'high'].includes(request.thinkingLevel)) {
     throw new HttpError(400, '思考模式只能选关闭、低、中或高。');
   }
+  if (request.branch !== undefined && typeof request.branch !== 'boolean') {
+    throw new HttpError(400, '旁支对话标记无效。');
+  }
   if (request.scope === 'selection' && !request.selectedText.trim()) throw new HttpError(400, '请先选中文字，或改用指定页码。');
   if (request.templateId !== undefined && !slideTemplates.some(template => template.id === request.templateId)) {
     throw new HttpError(400, '请选择白底深蓝、米白宋体或蓝色标题栏模板。');
@@ -133,11 +136,11 @@ async function runAgent(req, res, request, skills) {
       type: 'progress', message: request.scope === 'range'
         ? `正在准备教材 PDF 第 ${request.pageRange.start}–${request.pageRange.end} 页的任务…` : '正在准备课程资料…'
     }, controller.signal);
-    saveGeneratedArtifact = await createGeneratedArtifactSaver(request.book.id, request);
+    if (!request.branch) saveGeneratedArtifact = await createGeneratedArtifactSaver(request.book.id, request);
     controller.signal.throwIfAborted();
     for await (const rawEvent of codingAgent(request, {
       signal: controller.signal, ...paths, skills,
-      ...saveGeneratedArtifact.knowledgeGraphContext,
+      ...(saveGeneratedArtifact?.knowledgeGraphContext || {}),
       outputUrl: (filename) => outputUrl(request.book.id, filename),
     })) {
       let event = rawEvent;
@@ -149,7 +152,7 @@ async function runAgent(req, res, request, skills) {
         break;
       }
       controller.signal.throwIfAborted();
-      if (event.type === 'artifact') event = { ...event, artifact: await saveGeneratedArtifact(event.artifact) };
+      if (event.type === 'artifact' && saveGeneratedArtifact) event = { ...event, artifact: await saveGeneratedArtifact(event.artifact) };
       await writeEvent(res, event, controller.signal);
       if (event.type === 'error') {
         endType = 'error';

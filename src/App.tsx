@@ -465,7 +465,7 @@ export default function App() {
   // 旁支对话：沿用主线当前工具/范围/选文/资料/图片与历史，结果只留在 btw state 里。
   // 不写 messages、不写 artifacts 列表、不保存对话文件，所以主线的下一轮看不到它。
   async function runBtw(prompt: string, context: BtwLaunchContext) {
-    if (!book || busy || workspace.switching) return;
+    if (!book || workspace.switching) return;
     const { skillId, scope, pageRange, knowledgeGraphDetail, templateId, images = [] } = context;
     if (scope === 'range') {
       const error = pageRangeError(pageRange, book.totalPages);
@@ -524,6 +524,7 @@ export default function App() {
         ...(skillId === 'knowledge-graph' ? { knowledgeGraphDetail: seed.knowledgeGraphDetail || 'overview' } : {}),
         selectedText: seed.selectedText, pageText: seed.pageText, prompt: seed.prompt, artifact: seed.artifact, thinkingLevel: seed.thinkingLevel,
         ...(seed.images.length ? { images: seed.images.map(({ mimeType, data }) => ({ mimeType, data })) } : {}),
+        branch: true,
         history: seed.history,
       }, event => {
         if (abort.signal.aborted || btwController.current !== abort) return;

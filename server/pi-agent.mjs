@@ -24,7 +24,9 @@ export const skillsCatalog = [...tutoringSkills, ...structureSkills, ...material
 let modelRuntime = null;
 let agentDir = null;
 let dataDir = null;
-let activeRun = false;
+// 主线同时只运行一个任务；/btw 旁支可以在主线运行期间独自进行。
+let activeRuns = 0;
+let activeMainRuns = 0;
 let savedProvider = 'anthropic';
 let savedModel = '';
 
@@ -159,7 +161,7 @@ export async function getPiAgentStatus(refresh = false) {
     obsidian,
     // 联网工具是否真的可用：模型能力无法自证，只能把本地探测结果展示给用户。
     webTools: probeWebTools(),
-    busy: activeRun,
+    busy: activeRuns > 0,
     latex: await getLatexEnvironment(refresh),
     video: await getVideoEnvironment(refresh),
     modelNote: connected ? `已配置 ${models.length} 个可用模型。` : '配置 API Key 后可选择模型。',
@@ -197,7 +199,7 @@ async function writeApiKey(provider, apiKey) {
 }
 
 export async function configureProvider(value = {}) {
-  if (activeRun) fail(409, '请等待当前操作完成。');
+  if (activeRuns > 0) fail(409, '请等待当前操作完成。');
   const saved = await preferences();
   const previousProvider = saved.provider || savedProvider;
   const provider = value.provider ?? previousProvider;
@@ -317,8 +319,9 @@ export function getSkillAvailability(status) {
 }
 
 export async function* runPiAgent(request, context) {
-  if (activeRun) fail(409, 'Agent 正在处理另一个操作。');
-  activeRun = true;
+  if (!request.branch && activeMainRuns > 0) fail(409, 'Agent 正在处理另一个操作。');
+  activeRuns += 1;
+  if (!request.branch) activeMainRuns += 1;
   try {
     const status = await getPiAgentStatus(true);
     if (!status.connected) fail(503, status.message);
@@ -555,7 +558,8 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
 
     yield { type: 'done' };
   } finally {
-    activeRun = false;
+    activeRuns = Math.max(0, activeRuns - 1);
+    if (!request.branch) activeMainRuns = Math.max(0, activeMainRuns - 1);
   }
 }
 

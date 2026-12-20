@@ -145,6 +145,7 @@ export interface SkillRequest {
   referenceIds?: string[];
   images?: Pick<PromptImage, 'mimeType' | 'data'>[];
   thinkingLevel?: ThinkingLevel;
+  branch?: boolean;
   history: { role: 'user' | 'assistant'; content: string }[];
 }
 
