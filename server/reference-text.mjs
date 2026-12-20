@@ -5,6 +5,7 @@ import { tmpdir, homedir } from 'node:os';
 import { delimiter, join, posix } from 'node:path';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { openPromise } from 'yauzl';
+import WordExtractor from 'word-extractor';
 
 const execute = promisify(execFile);
 // 外部程序（pdftoppm / tesseract）在扫描资料里会被并发调用很多次：单次超时按页大小放宽到 5 分钟，
@@ -397,6 +398,18 @@ export async function extractReferenceText({ path, format, ocr, signal, onProgre
     const readXml = await readOfficeXml(path, format, signal);
     const xml = readXml('word/document.xml');
     const paragraphs = [...xml.matchAll(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g)].map(match => xmlText(match[0])).filter(text => text.trim());
+    paragraphs.forEach((text, index) => add({ paragraph: index + 1, text, source: 'text' }, paragraphs.length));
+    if (!pages.length) warnings.push('文档中未提取到正文。');
+  } else if (format === 'doc') {
+    // 旧版 Word 二进制格式（OLE）无法当 zip 读取，交给纯 JS 解析器提取正文。
+    let body;
+    try {
+      body = (await new WordExtractor().extract(path)).getBody();
+    } catch (error) {
+      throw new Error(`无法读取这个 DOC 文件：${error instanceof Error ? error.message : '格式不受支持'}。可先用 Word 另存为 DOCX 再导入。`);
+    }
+    signal.throwIfAborted();
+    const paragraphs = body.replace(/\r\n?/g, '\n').split(/\n\s*\n|\n/).map(text => text.trim()).filter(Boolean);
     paragraphs.forEach((text, index) => add({ paragraph: index + 1, text, source: 'text' }, paragraphs.length));
     if (!pages.length) warnings.push('文档中未提取到正文。');
   } else if (format === 'pptx') {

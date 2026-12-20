@@ -136,9 +136,9 @@ export default function CourseReferences({ book, busy, onWorkingChange, selected
   return <section className="course-references" aria-label="辅助资料">
     <div className="references-heading"><div><h1>辅助资料</h1><p>为《{book.title}》添加讲义、习题解答和参考文献。课程助手会按问题选读相关内容。</p></div>
       <button className="primary-button" disabled={disabled} onClick={() => input.current?.click()}>{working ? <LoaderCircle size={16} className="spin"/> : <Upload size={16}/>}添加资料</button>
-      <input ref={input} type="file" multiple hidden accept=".pdf,.txt,.md,.docx,.pptx,.png,.jpg,.jpeg,.webp" onChange={event => void upload(Array.from(event.target.files || []))}/>
+      <input ref={input} type="file" multiple hidden accept=".pdf,.txt,.md,.doc,.docx,.pptx,.png,.jpg,.jpeg,.webp" onChange={event => void upload(Array.from(event.target.files || []))}/>
     </div>
-    <p className="references-formats">支持 PDF、TXT、Markdown、DOCX、PPTX、PNG、JPEG、WebP，可一次选择多份。</p>
+    <p className="references-formats">支持 PDF、TXT、Markdown、DOC、DOCX、PPTX、PNG、JPEG、WebP，可一次选择多份。</p>
     <div className="references-question"><span>已选 {selected.length} 份资料</span><button className="primary-button" disabled={disabled || !selected.length} onClick={onAsk}>结合这些资料提问</button>{selected.length > 0 && <button className="text-button" disabled={disabled} onClick={() => onSelect([])}>清空选择</button>}</div>
     <form className="reference-search" onSubmit={event => { event.preventDefault(); setSearchQuery(query.trim()); setRefresh(value => value + 1); }}>
       <Search size={17}/><input aria-label="搜索辅助资料全文" placeholder="搜索资料中的文字…" value={query} maxLength={160} onChange={event => setQuery(event.target.value)}/>

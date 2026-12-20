@@ -316,7 +316,7 @@ export async function getCoursePaths(id) {
   };
 }
 
-const referenceExtensions = new Set(['.pdf', '.txt', '.md', '.docx', '.pptx', '.png', '.jpg', '.jpeg', '.webp']);
+const referenceExtensions = new Set(['.pdf', '.txt', '.md', '.doc', '.docx', '.pptx', '.png', '.jpg', '.jpeg', '.webp']);
 const referenceLimit = 100 * 1024 * 1024;
 function referenceDirectoryName(id) {
   if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) fail(400, '辅助资料编号无效。');
@@ -360,7 +360,7 @@ export async function importReference(id, stream, filename) {
   const record = await courseRecord(id);
   const name = basename(filename.replace(/\\/g, '/')).replace(/[\x00-\x1f]/g, '').trim();
   if (!name || Buffer.byteLength(name) > 220 || !referenceExtensions.has(extname(name).toLowerCase())) {
-    fail(400, '请选择 PDF、TXT、Markdown、DOCX、PPTX 或 PNG、JPEG、WebP 图片，文件名最多 220 字节。');
+    fail(400, '请选择 PDF、TXT、Markdown、DOC、DOCX、PPTX 或 PNG、JPEG、WebP 图片，文件名最多 220 字节。');
   }
   return serial(id, async () => {
     const referenceId = randomUUID();
