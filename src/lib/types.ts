@@ -178,6 +178,17 @@ export type SkillEvent =
   | { type: 'done' }
   | { type: 'error'; message: string };
 
+/** /btw 启动时的界面上下文：沿用主线当前选中的工具、范围与附件。 */
+export interface BtwLaunchContext {
+  skillId: SkillId;
+  modeTitle?: string;
+  scope: Scope;
+  pageRange?: PageRange;
+  knowledgeGraphDetail?: KnowledgeGraphDetail;
+  templateId?: string;
+  images?: PromptImage[];
+}
+
 /** 发送时的请求快照，用于“原地重新生成”：即使之后切换页码或选文，也能按原问题重跑。 */
 export interface MessageRequest {
   skillId: SkillId;

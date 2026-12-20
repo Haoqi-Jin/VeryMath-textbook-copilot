@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, Globe, LibraryBig, LoaderCircle, Maximize2, Minimize2, MessageCircle, Network, Plus, Quote, RotateCw, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History } from 'lucide-react';
-import type { Artifact, Book, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, PromptImage, Scope, SkillId, SkillInfo, ThinkingLevel } from '../lib/types';
+import type { Artifact, Book, BtwLaunchContext, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, PromptImage, Scope, SkillId, SkillInfo, ThinkingLevel } from '../lib/types';
 import type { BtwAnswer } from '../App';
 import { createPromptImage, PROMPT_IMAGE_LIMIT, promptImageUrl } from '../lib/image-attachments';
 import Markdown from './Markdown';
@@ -32,7 +32,7 @@ interface Props {
   thinkingLevel: ThinkingLevel; onThinkingLevel: (next: ThinkingLevel) => void;
   // 旁支对话（/btw）：回答只在内存里，不写主线 messages。
   btw?: BtwAnswer | null; btwBusy?: boolean;
-  onBtw?: (prompt: string, scope: Scope, pageRange?: PageRange, images?: PromptImage[]) => void;
+  onBtw?: (prompt: string, context: BtwLaunchContext) => void;
   onCloseBtw?: () => void;
   onStop: () => void; onReset: () => void; onHistory: () => void; onArtifact: (artifact: Artifact) => void; onRegenerate: (messageId: string) => void; onSettings: () => void;
   scale: number; onScale: (next: number) => void;
@@ -197,7 +197,13 @@ export default function CopilotPanel(props: Props) {
       const question = (btwMatch[1] || '').trim();
       if (!question) { setImageError('在 /btw 后面写上想问的问题。'); return; }
       if (!props.onBtw) return;
-      props.onBtw(question, currentScope, currentScope === 'range' ? pageRange : undefined, props.images);
+      props.onBtw(question, {
+        skillId: activeSkill, modeTitle: activeTitle, scope: currentScope,
+        ...(currentScope === 'range' ? { pageRange } : {}),
+        ...(activeSkill === 'knowledge-graph' ? { knowledgeGraphDetail } : {}),
+        ...(activeSkill === 'slides' && templateId ? { templateId } : {}),
+        images: props.images,
+      });
       setPrompt('');
       setImageError('');
       setQueuedHint(false);

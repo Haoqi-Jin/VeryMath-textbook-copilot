@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookMarked, BookOpen, Bookmark, Check, ChevronDown, ChevronRight, ChevronsLeft, FileText, FolderOpen, Network, Waypoints, LibraryBig, LoaderCircle, Menu, PanelLeft, Plus, Presentation, Search, Settings2, Sparkles, Upload, X, CircleHelp, History, AlertCircle } from 'lucide-react';
-import type { Artifact, Book, Chapter, ConversationInfo, CourseReference, Message, MessageRequest, PageRange, PromptImage, ReadingState, Scope, SkillId, SkillInfo, ThinkingLevel } from './lib/types';
+import type { Artifact, Book, BtwLaunchContext, Chapter, ConversationInfo, CourseReference, Message, MessageRequest, PageRange, PromptImage, ReadingState, Scope, SkillId, SkillInfo, ThinkingLevel } from './lib/types';
 import { getAgentStatus, getSkills, runSkill, skillsFromStatus, type AgentStatus } from './lib/skill-client';
 import { editMindmapNode, getConversation, listConversations, saveBookMetadata, savePageText, uploadBook } from './lib/storage';
 import { useCourseWorkspace } from './lib/useCourseWorkspace';
@@ -390,20 +390,30 @@ export default function App() {
     } finally { if (controller.current === abort) { controller.current = null; setBusy(false); } }
   }
 
-  // 旁支对话：用当前页码/选文/主线历史快照发一次请求，结果只留在 btw state 里。
+  // 旁支对话：沿用主线当前工具/范围/选文/资料/图片与历史，结果只留在 btw state 里。
   // 不写 messages、不写 artifacts 列表、不保存对话文件，所以主线的下一轮看不到它。
-  async function runBtw(prompt: string, scope: Scope, pageRange?: PageRange, images: PromptImage[] = []) {
+  async function runBtw(prompt: string, context: BtwLaunchContext) {
     if (!book || btwBusy || busy || workspace.switching) return;
+    const { skillId, scope, pageRange, knowledgeGraphDetail, templateId, images = [] } = context;
     if (scope === 'range') {
       const error = pageRangeError(pageRange, book.totalPages);
       if (error) { setToast(error); return; }
     }
     if (scope === 'selection' && !selectedText.trim()) { setToast('请先在教材上拖选文字，或改用指定页码。'); return; }
-    const requestPage = scope === 'none' ? 1 : scope === 'range' ? pageRange!.start : selectionPages?.start ?? page;
+    if (images.length) { promptImagesRef.current = []; setPromptImages([]); }
+    const quotePages = selectedText ? selectionPages : null;
+    const quotedPages = scope === 'selection' ? quotePages : null;
+    const requestPage = scope === 'none' ? 1 : scope === 'range' ? pageRange!.start : quotedPages?.start ?? page;
     const readingScope = getReadingScope(book.chapters, requestPage);
     const requestChapter = scope === 'none' ? undefined : scope === 'section' ? readingScope.section
       : scope === 'chapter' ? readingScope.chapter
         : book.chapters.filter(item => item.page <= requestPage).at(-1);
+    const quote = quotePages ? '引用来自 PDF 第 ' + quotePages.start + (quotePages.end === quotePages.start ? '' : '–' + quotePages.end) + ' 页：\n' + selectedText : selectedText;
+    const requestedArtifact = contextArtifact;
+    const textbookTask = ['slides', 'mindmap', 'knowledge-graph', 'video'].some(kind => kind === skillId || kind === requestedArtifact?.kind);
+    const references = textbookTask ? [] : selectedReferences;
+    const requestSelectedText = scope === 'selection' ? quote : '';
+    const requestPageText = scope !== 'none' && requestPage === page ? pageText : '';
     const abort = new AbortController();
     btwController.current = abort;
     setBtwBusy(true);
@@ -413,14 +423,15 @@ export default function App() {
       .map(({ role, content }) => ({ role, content }));
     try {
       await runSkill({
-        skillId: 'chat', referenceIds: [],
+        skillId, referenceIds: references.map(item => item.id),
+        ...(skillId === 'slides' && templateId ? { templateId } : {}),
         book: { id: book.id, title: book.title, filename: book.filename, totalPages: book.totalPages, local: book.local },
         chapter: requestChapter, page: requestPage, scope,
         ...(scope === 'range' ? { pageRange } : {}),
-        selectedText: scope === 'selection' ? selectedText : '',
-        pageText: scope !== 'none' && requestPage === page ? pageText : '',
-        prompt, thinkingLevel, history: snapshot,
+        ...(skillId === 'knowledge-graph' ? { knowledgeGraphDetail: knowledgeGraphDetail || 'overview' } : {}),
+        selectedText: requestSelectedText, pageText: requestPageText, prompt, artifact: requestedArtifact, thinkingLevel,
         ...(images.length ? { images: images.map(({ mimeType, data }) => ({ mimeType, data })) } : {}),
+        history: snapshot,
       }, event => {
         if (abort.signal.aborted || btwController.current !== abort) return;
         setBtw(current => {
@@ -542,7 +553,7 @@ export default function App() {
         </> : <div className="boot-state">{bootError ? <><BookOpen size={36} /><h2>先打开一本教材</h2><p>{bootError}</p><button className="primary-button" onClick={() => fileInput.current?.click()}><Upload size={16} />导入 PDF</button></> : <><LoaderCircle className="spin" size={28} /><p>正在准备你的课程空间…</p></>}</div>}
       </main>
 
-      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); setPaneFocus(current => current === 'copilot' ? null : current); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || workspace.switching || moving} running={agentBusy} images={promptImages} onAddImage={addPromptImage} onRemoveImage={removePromptImage} thinkingLevel={thinkingLevel} onThinkingLevel={setThinkingLevel} btw={btw} btwBusy={btwBusy} onBtw={(prompt, scope, range, images) => void runBtw(prompt, scope, range, images)} onCloseBtw={() => { btwController.current?.abort(); btwController.current = null; setBtwBusy(false); setBtw(null); }} onSend={(id, prompt, scope, detail, template, range, images) => void sendSkill(id, prompt, scope, detail, template, undefined, range, images)} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onRegenerate={id => void regenerateAnswer(id)} onSettings={() => setShowSettings(true)} copilotFocused={paneFocus === 'copilot'} onToggleCopilotFocus={() => setPaneFocus(current => current === 'copilot' ? null : 'copilot')} />}
+      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); setPaneFocus(current => current === 'copilot' ? null : current); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || workspace.switching || moving} running={agentBusy} images={promptImages} onAddImage={addPromptImage} onRemoveImage={removePromptImage} thinkingLevel={thinkingLevel} onThinkingLevel={setThinkingLevel} btw={btw} btwBusy={btwBusy} onBtw={(prompt, context) => void runBtw(prompt, context)} onCloseBtw={() => { btwController.current?.abort(); btwController.current = null; setBtwBusy(false); setBtw(null); }} onSend={(id, prompt, scope, detail, template, range, images) => void sendSkill(id, prompt, scope, detail, template, undefined, range, images)} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onRegenerate={id => void regenerateAnswer(id)} onSettings={() => setShowSettings(true)} copilotFocused={paneFocus === 'copilot'} onToggleCopilotFocus={() => setPaneFocus(current => current === 'copilot' ? null : 'copilot')} />}
     </div>
 
     <dialog className="settings-dialog" ref={settingsDialog} onCancel={() => setShowSettings(false)} onClick={event => { if (event.target === event.currentTarget) setShowSettings(false); }}>
