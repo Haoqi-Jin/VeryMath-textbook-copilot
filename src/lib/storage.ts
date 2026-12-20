@@ -58,6 +58,11 @@ export function uploadReference(courseId: string, file: File): Promise<CourseRef
   });
 }
 
+// 由本机服务启动 Edge 打开教材原 PDF，并尽量定位到当前页。
+export function openTextbookInEdge(courseId: string, page: number): Promise<{ browser: 'edge' | 'default' }> {
+  return getJson(`${coursePath(courseId)}/textbook/open-external`, { method: 'POST', ...jsonBody({ page }) });
+}
+
 // 把阅读器里的选区截图交给本机服务识别文字（视觉模型优先，失败回退本地 OCR）。
 export interface OcrResult { text: string; source?: string; notes?: string[] }
 export function ocrImage(image: { mimeType: string; data: string }): Promise<OcrResult> {

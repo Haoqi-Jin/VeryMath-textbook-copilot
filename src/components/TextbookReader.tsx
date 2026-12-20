@@ -7,7 +7,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import 'pdfjs-dist/web/pdf_viewer.css';
 import type { Book, Chapter } from '../lib/types';
 import { createPromptImage } from '../lib/image-attachments';
-import { ocrImage } from '../lib/storage';
+import { ocrImage, openTextbookInEdge } from '../lib/storage';
 import { looksGarbledPage, looksGarbledSelection } from '../../shared/text-layer.mjs';
 import { useHeaderSlot, useWideHeader } from '../lib/useHeaderSlot';
 import ThemePicker from './ThemePicker';
@@ -88,6 +88,7 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
   const [loadPercent, setLoadPercent] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [textNote, setTextNote] = useState('');
+  const [openError, setOpenError] = useState('');
   const [pageErrors, setPageErrors] = useState<Record<number, string>>({});
   const [retry, setRetry] = useState(0);
   // 截页面板：默认只截当前页，也可以一次取相邻页或自定义范围。
@@ -102,7 +103,7 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
   pdfRef.current = pdf;
   const totalPages = pdf?.numPages ?? book.totalPages;
   const currentPage = Math.max(1, Math.min(page, totalPages ?? page));
-  const readerNotice = pageErrors[currentPage] || textNote;
+  const readerNotice = pageErrors[currentPage] || textNote || openError;
   const latest = useRef({ currentPage, zoom });
   latest.current = { currentPage, zoom };
   const lastNavigation = useRef(navigationId);
@@ -262,6 +263,15 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
     container.addEventListener('wheel', onWheel, { passive: false });
     return () => container.removeEventListener('wheel', onWheel);
   }, [viewerReady]);
+
+  async function openExternal() {
+    try {
+      setOpenError('');
+      await openTextbookInEdge(book.id, currentPage);
+    } catch (error) {
+      setOpenError(error instanceof Error ? error.message : '无法在 Edge 中打开教材。');
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -536,7 +546,7 @@ export default function TextbookReader({ book, page, navigationId, onPageChange,
         <span className="reader-toolbar-divider" />
         <button type="button" className={`reader-fit-button${zoom === null ? ' is-active' : ''}`} title="适合宽度" aria-label="适合宽度" disabled={!viewerReady} onClick={() => setZoom(null)}><Maximize size={15} /><span>适合宽度</span></button>
         <ThemePicker theme={theme} onTheme={onTheme} />
-        <a className="reader-icon-button reader-open-link" href={`${book.url}#page=${currentPage}`} target="_blank" rel="noreferrer" title="在新窗口打开原 PDF" aria-label="在新窗口打开原 PDF"><ExternalLink size={15} /></a>
+        <button type="button" className="reader-icon-button reader-open-link" title="在 Edge 浏览器中打开原 PDF" aria-label="在 Edge 浏览器中打开原 PDF" onClick={() => void openExternal()}><ExternalLink size={15} /></button>
       </div>
     </div>
   );

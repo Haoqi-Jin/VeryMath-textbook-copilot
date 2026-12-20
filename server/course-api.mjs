@@ -8,6 +8,7 @@ import {
   startReferenceExtraction, searchReferences,
 } from './course-store.mjs';
 import { listOutputs, deleteOutput, renameOutput, listTrash, restoreOutput, openOutputInObsidian, organizeCourseOutputs } from './output-library.mjs';
+import { openInEdge } from './external-open.mjs';
 
 function fail(status, message) { throw Object.assign(new Error(message), { status }); }
 function json(res, status, value) {
@@ -176,6 +177,15 @@ export async function handleCourseApi(req, res) {
       if (nodeMatch) {
         method(req, 'PATCH');
         json(res, 200, await updateMindmapNode(decode(nodeMatch[1]), decode(nodeMatch[2]), decode(nodeMatch[3]), await body(req)));
+        return true;
+      }
+      const openExternalMatch = /^\/api\/courses\/([^/]+)\/textbook\/open-external$/.exec(path);
+      if (openExternalMatch) {
+        method(req, 'POST');
+        const value = await body(req);
+        if (value?.page !== undefined && (!Number.isInteger(value.page) || value.page < 1)) fail(400, '页码无效。');
+        const file = await resolveCourseFile(decode(openExternalMatch[1]), 'textbook.pdf');
+        json(res, 200, { browser: await openInEdge(file, value?.page) });
         return true;
       }
       const match = /^\/api\/courses\/([^/]+)\/(state|textbook|pages\/(\d+)|outputs\/(.+)|conversations(?:\/([^/]+))?|migrate)$/.exec(path);
