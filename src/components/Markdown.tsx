@@ -43,11 +43,89 @@ function repairMathFence(content: string) {
   }).join('\n');
 }
 
+function isEscaped(text: string, index: number) {
+  let count = 0;
+  for (let cursor = index - 1; cursor >= 0 && text[cursor] === '\\'; cursor -= 1) count += 1;
+  return count % 2 === 1;
+}
+
+// remark-math 只把独占一行的 $$ 当作块级公式。模型常把公式内容直接写在开头/结尾的 $$ 中间，
+// 一旦这种多行公式出现，$$ 就会被当成行内定界符，吞掉后面的整段正文并让 KaTeX 报红。
+// 这里跳过代码，统一把 $$…$$ 与 \[…\] 拆成独占行，把 \(…\) 变成行内 $…$。
+function normalizeMath(content: string) {
+  let output = '';
+  let index = 0;
+  let codeFence: { char: string; length: number } | null = null;
+  while (index < content.length) {
+    const lineStart = index === 0 || content[index - 1] === '\n';
+    const eol = lineStart ? content.indexOf('\n', index) : -1;
+    const lineEnd = eol === -1 ? content.length : eol;
+    const line = lineStart ? content.slice(index, lineEnd) : '';
+    if (lineStart) {
+      if (codeFence) {
+        const close = line.match(/^ {0,3}(`{3,}|~{3,})[\t ]*$/);
+        if (close && close[1][0] === codeFence.char && close[1].length >= codeFence.length) codeFence = null;
+        const chunk = line + (eol === -1 ? '' : '\n');
+        output += chunk; index += chunk.length;
+        continue;
+      }
+      const open = line.match(/^ {0,3}(`{3,}|~{3,})/);
+      if (open) {
+        codeFence = { char: open[1][0], length: open[1].length };
+        const chunk = line + (eol === -1 ? '' : '\n');
+        output += chunk; index += chunk.length;
+        continue;
+      }
+    }
+    if (codeFence) { output += content[index]; index += 1; continue; }
+    const char = content[index];
+    if (char === '`') {
+      let length = 1;
+      while (content[index + length] === '`') length += 1;
+      const run = content.slice(index, index + length);
+      const close = content.indexOf(run, index + length);
+      if (close !== -1) { output += content.slice(index, close + length); index = close + length; continue; }
+      output += run; index += length; continue;
+    }
+    if (char === '$' && content[index + 1] === '$' && !isEscaped(content, index)) {
+      let close = index + 2;
+      let found = -1;
+      while (close < content.length - 1) {
+        if (content[close] === '$' && content[close + 1] === '$' && !isEscaped(content, close)) { found = close; break; }
+        close += 1;
+      }
+      if (found !== -1) {
+        const inner = content.slice(index + 2, found).replace(/^\n+/, '').replace(/\n+$/, '');
+        if (output && !output.endsWith('\n')) output += '\n';
+        if (output && !output.endsWith('\n\n')) output += '\n';
+        output += `$$\n${inner}\n$$\n\n`;
+        index = found + 2;
+        while (index < content.length && content[index] === '\n') index += 1;
+        continue;
+      }
+    }
+    if (char === '\\') {
+      const next = content[index + 1];
+      if ((next === '[' || next === '(') && !isEscaped(content, index)) {
+        const close = content.indexOf(next === '[' ? '\\]' : '\\)', index + 2);
+        if (close !== -1) {
+          const inner = content.slice(index + 2, close);
+          if (next === '[') {
+            if (output && !output.endsWith('\n')) output += '\n';
+            if (output && !output.endsWith('\n\n')) output += '\n';
+            output += `$$\n${inner.trim()}\n$$\n\n`;
+          } else output += `$${inner.replace(/\s*\n\s*/g, ' ')}$`;
+          index = close + 2; continue;
+        }
+      }
+    }
+    output += char; index += 1;
+  }
+  return output;
+}
+
 function Markdown({ children, book }: { children: string; book?: Book }) {
-  // Codex 常用 \(…\) 和 \[…\]；统一成阅读器支持的数学分隔符，并保留代码内容。
-  const content = repairMathFence(children).replace(/(`+)[\s\S]*?\1|(~{3,})[\s\S]*?\2|\\\[([\s\S]*?)\\\]|\\\(([\s\S]*?)\\\)/g,
-    (match, _backticks, _tildes, block: string | undefined, inline: string | undefined) =>
-      block !== undefined ? `\n\n$$\n${block.trim()}\n$$\n\n` : inline !== undefined ? `$${inline}$` : match);
+  const content = normalizeMath(repairMathFence(children));
   function courseUrl(value?: string) {
     if (!value || !book?.directory || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(value)) return value;
     const ending = value.search(/[?#]/);
