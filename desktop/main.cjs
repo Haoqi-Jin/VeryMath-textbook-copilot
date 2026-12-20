@@ -186,7 +186,7 @@ async function chooseDirectory() {
 
 async function createWindow() {
   window = new BrowserWindow({
-    width: 1440, height: 940, minWidth: 960, minHeight: 640,
+    width: 1440, height: 940, minWidth: 600, minHeight: 640,
     title: 'VeryMath 智慧教材', backgroundColor: '#faf8f7', show: false,
     // 菜单栏默认收起（按 Alt 唤出），把整行高度让给内容区。
     autoHideMenuBar: true,
