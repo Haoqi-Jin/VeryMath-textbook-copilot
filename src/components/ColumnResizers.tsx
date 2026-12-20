@@ -9,7 +9,7 @@ function defaults(width: number): Widths {
   return { sidebar: width >= 1600 ? 245 : width > 1190 ? 224 : 192, copilot: width >= 1600 ? 480 : width > 1190 ? 440 : width > 960 ? 396 : 350 };
 }
 
-export function useColumnWidths(outlineOpen: boolean, saved: Partial<Widths> | null, onSave: (widths: Partial<Widths>) => void) {
+export function useColumnWidths(outlineOpen: boolean, saved: Partial<Widths> | null, onSave: (widths: Partial<Widths>) => void, onFocus?: (pane: 'copilot' | 'reader') => void) {
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(window.innerWidth);
   const [preferred, setPreferred] = useState<Partial<Widths>>({});
@@ -70,13 +70,14 @@ export function useColumnWidths(outlineOpen: boolean, saved: Partial<Widths> | n
   return {
     workspaceRef, dragging,
     style: { '--sidebar-width': `${sidebar}px`, '--copilot-width': `${copilot}px` } as CSSProperties,
-    resizers: <ColumnResizers workspaceRef={workspaceRef} widths={widths} limits={limits} hasSidebar={hasSidebar} desktop={width > 700} onResize={resize} onReset={reset} onDragging={setDragging} />,
+    resizers: <ColumnResizers workspaceRef={workspaceRef} widths={widths} limits={limits} hasSidebar={hasSidebar} desktop={width > 700} onResize={resize} onReset={reset} onDragging={setDragging} onFocus={onFocus} />,
   };
 }
 
-function ColumnResizers({ workspaceRef, widths, limits, hasSidebar, desktop, onResize, onReset, onDragging }: {
+function ColumnResizers({ workspaceRef, widths, limits, hasSidebar, desktop, onResize, onReset, onDragging, onFocus }: {
   workspaceRef: RefObject<HTMLDivElement | null>; widths: Widths; limits: Widths; hasSidebar: boolean; desktop: boolean;
   onResize: (column: Column, width: number) => void; onReset: (column: Column) => void; onDragging: (column: Column | null) => void;
+  onFocus?: (pane: 'copilot' | 'reader') => void;
 }) {
   const drag = useRef<{ column: Column; pointerId: number; startX: number; startWidth: number; target: HTMLDivElement } | null>(null);
 
@@ -105,6 +106,14 @@ function ColumnResizers({ workspaceRef, widths, limits, hasSidebar, desktop, onR
   function move(event: PointerEvent<HTMLDivElement>) {
     const current = drag.current;
     if (!current || event.pointerId !== current.pointerId || !workspaceRef.current) return;
+    // 教材与 Copilot 之间的分隔条拖到内容区边缘时直接切换为单栏全屏：
+    // 拖到最左最大化 Copilot，拖到最右最大化教材/资料阅读区。
+    if (current.column === 'copilot' && onFocus) {
+      const bounds = workspaceRef.current.getBoundingClientRect();
+      const snap = 18;
+      if (event.clientX <= bounds.left + snap) { finish(); onFocus('copilot'); return; }
+      if (event.clientX >= bounds.right - snap) { finish(); onFocus('reader'); return; }
+    }
     const delta = (event.clientX - current.startX) * (current.column === 'sidebar' ? 1 : -1);
     onResize(current.column, current.startWidth + delta);
   }
@@ -129,7 +138,7 @@ function ColumnResizers({ workspaceRef, widths, limits, hasSidebar, desktop, onR
     aria-label={column === 'sidebar' ? '调整目录宽度' : '调整教材与 Copilot 宽度'}
     aria-valuemin={minimum[column]} aria-valuemax={Math.round(limits[column])} aria-valuenow={Math.round(widths[column])}
     aria-valuetext={`${Math.round(widths[column])} 像素`} aria-controls={column === 'sidebar' ? 'course-outline' : 'course-reading course-copilot'}
-    title="左右拖动调整宽度 · 双击恢复默认 · 方向键微调"
+    title={column === 'copilot' ? '左右拖动调整宽度 · 拖到内容区最左/最右可全屏 Copilot/教材 · 双击恢复默认' : '左右拖动调整宽度 · 双击恢复默认 · 方向键微调'}
     className={`column-resizer column-resizer-${column}`}
     onPointerDown={event => begin(event, column)} onPointerMove={move}
     onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}

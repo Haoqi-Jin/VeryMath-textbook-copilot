@@ -83,12 +83,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<string>('textbook');
   const [contextArtifactId, setContextArtifactId] = useState<string | null>(null);
   const [outlineOpen, setOutlineOpen] = useState(() => window.innerWidth > 960);
-  const columns = useColumnWidths(outlineOpen, workspace.settings ? workspace.settings.columnWidths || {} : null, widths => { void workspace.savePreferences({ columnWidths: widths }).catch(() => { }); });
+  const [paneFocus, setPaneFocus] = useState<'copilot' | 'reader' | null>(null);
+  const columns = useColumnWidths(outlineOpen, workspace.settings ? workspace.settings.columnWidths || {} : null, widths => { void workspace.savePreferences({ columnWidths: widths }).catch(() => { }); }, pane => setPaneFocus(pane));
   const [outlineMode, setOutlineMode] = useState('chapters');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState('');
   const [mobileView, setMobileView] = useState('reader');
-  const [paneFocus, setPaneFocus] = useState<'copilot' | 'reader' | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showBooks, setShowBooks] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
