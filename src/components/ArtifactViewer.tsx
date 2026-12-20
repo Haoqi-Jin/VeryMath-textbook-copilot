@@ -7,7 +7,7 @@ import { graphPlacement, sortGraphArtifacts } from '../lib/artifact-order';
 import KnowledgeGraphView from './KnowledgeGraphView';
 import { getMindmapText } from '../../shared/mindmap-text.mjs';
 import Markdown from './Markdown';
-import QuizView, { type QuizAction } from './QuizView';
+import QuizView, { type QuizAction, type QuizBatchAction } from './QuizView';
 import '@xyflow/react/dist/style.css';
 import './graph-edit.css';
 import './pdf-slides.css';
@@ -200,7 +200,7 @@ function PdfSlidesView({ artifact }: { artifact: Extract<Artifact, { kind: 'slid
   </div>;
 }
 
-export default function ArtifactViewer({artifact,onPage,book,onEditNode,onQuizAction}:{artifact:Artifact;onPage:(page:number)=>void;book?:Book;onEditNode?:EditNode;onQuizAction?:QuizAction}) {
+export default function ArtifactViewer({artifact,onPage,book,onEditNode,onQuizAction,onQuizBatchAction}:{artifact:Artifact;onPage:(page:number)=>void;book?:Book;onEditNode?:EditNode;onQuizAction?:QuizAction;onQuizBatchAction?:QuizBatchAction}) {
   const url = 'url' in artifact && artifact.url ? safeUrl(artifact.url) : undefined;
   function downloadText() {
     if (artifact.kind !== 'markdown') return;
@@ -208,7 +208,7 @@ export default function ArtifactViewer({artifact,onPage,book,onEditNode,onQuizAc
     const a=document.createElement('a'); a.href=blobUrl; a.download=`${artifact.title}.md`; a.click(); setTimeout(()=>URL.revokeObjectURL(blobUrl),1000);
   }
   return <section className="artifact-viewer"><div className="artifact-toolbar"><span><FileText size={16}/>{artifact.title}</span>{artifact.kind==='markdown' && <button className="text-button" onClick={downloadText}><Download size={15}/>下载</button>}{url && <a className="text-button" href={url} target="_blank" rel="noreferrer"><ExternalLink size={15}/>打开文件</a>}</div>
-    {artifact.kind==='quiz' && <QuizView artifact={artifact} book={book} onPage={onPage} onAction={onQuizAction}/>}
+    {artifact.kind==='quiz' && <QuizView artifact={artifact} book={book} onPage={onPage} onAction={onQuizAction} onBatchAction={onQuizBatchAction}/>}
     {artifact.kind==='markdown' && <div className="artifact-document"><Markdown book={book}>{artifact.content}</Markdown></div>}
     {artifact.kind==='mindmap' && <GraphView artifact={artifact} onPage={onPage} book={book} onEditNode={onEditNode}/>}
     {artifact.kind==='knowledge-graph' && <KnowledgeGraphView artifact={artifact} onPage={onPage} book={book}/>}
@@ -218,12 +218,13 @@ export default function ArtifactViewer({artifact,onPage,book,onEditNode,onQuizAc
   </section>;
 }
 
-export function MaterialsLibrary({ artifacts, onOpen, kind, excludeKinds, book, children }: {
+export function MaterialsLibrary({ artifacts, onOpen, kind, excludeKinds, book, toolbar, children }: {
   artifacts: Artifact[];
   onOpen: (artifact: Artifact) => void;
   kind?: Artifact['kind'];
   excludeKinds?: Artifact['kind'][];
   book?: Book;
+  toolbar?: ReactNode;
   children?: ReactNode;
 }) {
   const materialTypes: Record<Artifact['kind'], { title: string; icon: typeof FileText }> = {
@@ -242,7 +243,7 @@ export function MaterialsLibrary({ artifacts, onOpen, kind, excludeKinds, book, 
     : excludeKinds?.length ? orderedArtifacts.filter(artifact => !excludeKinds.includes(artifact.kind)) : orderedArtifacts;
   const description = kind === 'mindmap' ? '按教材章、节顺序排列，全书、整章和整节导图分别优先。'
     : kind === 'knowledge-graph' ? '按教材章、节顺序排列，全书图谱最前，整章和整节图谱在各自范围内优先。'
-    : kind === 'quiz' ? '按生成顺序排列，点开可作答、看提示和参考答案。'
+    : kind === 'quiz' ? '按生成顺序排列，点开可作答、看提示和参考答案；也可以从图片导入题目。'
     : kind === 'slides' ? '按生成顺序排列，点开可预览章节 PDF 并下载源文件。'
     : '讲解笔记、文件和视频，都收在这本教材里。';
 
@@ -252,6 +253,7 @@ export function MaterialsLibrary({ artifacts, onOpen, kind, excludeKinds, book, 
       <h1>{category?.title || '让知识留下来'}</h1>
       <p>{description}</p>
     </div>
+    {toolbar}
     {visibleArtifacts.length ? <div className="materials-list">{visibleArtifacts.map(artifact => {
       const type = materialTypes[artifact.kind];
       const ItemIcon = type.icon;
@@ -263,7 +265,7 @@ export function MaterialsLibrary({ artifacts, onOpen, kind, excludeKinds, book, 
     })}</div> : <div className="materials-empty">
       <span className="empty-folder"><CategoryIcon size={40} strokeWidth={1.3} aria-hidden="true"/></span>
       <h2>{category ? `还没有${category.title}` : '你的第一份学习资料，从这里开始'}</h2>
-      <p>{category ? <>在右侧的课程工具中选择“{category.title}”并生成，<br/>生成的{category.title}会保存在这里，随时回来查看。</>
+      <p>{category ? kind === 'quiz' ? <>在右侧选择“知识点出题”生成，或从上方导入题目图片，<br/>生成的练习卡片会保存在这里，随时回来查看。</> : <>在右侧的课程工具中选择“{category.title}”并生成，<br/>生成的{category.title}会保存在这里，随时回来查看。</>
         : <>在右侧选择学习工具。生成完成后，<br/>资料会自动出现在这里，随时回来查看。</>}</p>
       {!category && <div className="empty-material-types"><span><FileText size={16}/>讲解笔记</span><span><FileIcon size={16}/>文件</span><span><Video size={16}/>讲解视频</span></div>}
     </div>}

@@ -8,7 +8,7 @@ const MAX_DIMENSION = 1600;
 
 export async function createPromptImage(file: Blob): Promise<PromptImage> {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    throw new Error('目前只支持粘贴 JPEG、PNG 或 WebP 图片。');
+    throw new Error('目前只支持 JPEG、PNG 或 WebP 图片。');
   }
   if (file.size > MAX_INPUT_BYTES) throw new Error('原始图片超过 20 MiB，请先缩小后再添加。');
 
