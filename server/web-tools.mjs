@@ -1,8 +1,9 @@
 // 联网能力的两个工具：web_search 与 fetch_page。
 //
 // 设计取舍：
-//   1. 搜索依赖本机的 open-websearch（用户已在 npm 全局安装）。找不到时不假装能搜，
-//      而是明确告知未配置，避免模型编造"我搜到"。
+//   1. 搜索默认中文优先走内置百度网页检索（过滤推广卡片、解析目标网址），失败或无结果时
+//      再用本机的 open-websearch；英文查询反过来优先 open-websearch。两层都不可用就如实
+//      报错，避免模型编造"我搜到"。
 //   2. 抓取优先复用 open-websearch 的 readability 提取；不可用时降级到内置 fetch + 简易
 //      去标签，保证换台机器也能读网页。
 //   3. 一律用 `node <entry>` 的方式启动子进程，参数走数组，不经过 shell —— 查询词来自
@@ -16,6 +17,15 @@ import { defineTool } from '@earendil-works/pi-coding-agent';
 
 const CLI_PACKAGE = 'open-websearch';
 const SEARCH_TIMEOUT = 30_000;
+const BAIDU_TIMEOUT = 15_000;
+const SEARCH_BUDGET = 35_000;
+const BAIDU_SEARCH_URL = 'https://www.baidu.com/s';
+const BAIDU_HEADERS = {
+  // 对公开搜索页声明普通桌面浏览器；不携带账号 Cookie，也不保存会话。
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+};
 const FETCH_TIMEOUT = 30_000;
 const MIN_FETCH_CHARS = 1000;
 const DEFAULT_FETCH_CHARS = 12_000;
@@ -110,6 +120,112 @@ function titleOf(html) {
   return match ? decodeEntities(match[1]).replace(/\s+/g, ' ').trim() : '';
 }
 
+// 标题与摘要是内联文本；去掉高亮标签、注释和脚本后压成一行。
+// 百度会展示文档预览，摘要里常出现被转义的表格标签；解码后再清一遍已知标签。
+const RESIDUAL_HTML_TAGS = /<\/?(?:a|abbr|article|aside|b|blockquote|br|button|caption|code|col|colgroup|dd|del|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|hr|i|img|input|ins|kbd|label|li|mark|ol|p|pre|q|s|section|small|span|strong|sub|sup|table|tbody|td|tfoot|th|thead|tr|u|ul)\b[^>]*>/gi;
+function htmlToInlineText(html) {
+  const withoutMarkup = String(html || '')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ');
+  return decodeEntities(withoutMarkup)
+    .replace(RESIDUAL_HTML_TAGS, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function hasHan(text) {
+  return /\p{Script=Han}/u.test(String(text || ''));
+}
+
+// 从百度搜到的网址里挑出可以正常引用的目标：过滤推广落地页和百度自己的聚合搜索页。
+function searchResultUrl(raw) {
+  try {
+    const url = assertPublicUrl(decodeEntities(String(raw || '').trim()));
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'cp.baidu.com') return null;
+    if (host === 'www.baidu.com' && /^\/(?:s|baidu\.php)(?:\/|$|\?)/i.test(parsed.pathname + parsed.search)) return null;
+    if (host.startsWith('nourl.') || host.endsWith('.recommend_list.baidu.com')) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+// 百度 PC 结果页：推广卡片只有 data-lp、没有 mu，普通结果用带 mu 的 result/result-op 卡片。
+// 只解析这类卡片，优先按目标地址去重；页面改版时宁可返回空，也不把推广页当搜索结果。
+function parseBaiduSearchResults(html, limit) {
+  const cards = [...html.matchAll(/<div\b[^>]*\bclass="[^"]*c-container[^"]*"[^>]*>/gi)]
+    .map(match => ({ index: match.index, tag: match[0] }));
+  const results = [];
+  const seenUrls = new Set();
+  for (let i = 0; i < cards.length && results.length < limit; i++) {
+    const { index, tag } = cards[i];
+    const classMatch = /\bclass="([^"]*)"/i.exec(tag);
+    const tokens = (classMatch?.[1] || '').split(/\s+/);
+    if (!tokens.includes('result') && !tokens.includes('result-op')) continue;
+    if (tokens.includes('EC_result') || tokens.includes('ec-pc-hotspot') || /\bdata-lp=/.test(tag)) continue;
+    const muMatch = /\bmu="([^"]*)"/i.exec(tag);
+    const url = muMatch && searchResultUrl(muMatch[1]);
+    if (!url || seenUrls.has(url)) continue;
+    const nextIndex = cards[i + 1]?.index ?? html.length;
+    const block = html.slice(index, nextIndex);
+    const titleHtml = /<h3\b[^>]*>([\s\S]*?)<\/h3>/i.exec(block)?.[1] || '';
+    const title = htmlToInlineText(titleHtml);
+    if (!title) continue;
+    const description = [
+      /<div\b[^>]*\bclass="[^"]*c-abstract[^"]*"[^>]*>([\s\S]*?)<\/div>/i,
+      /<div\b[^>]*\bclass="[^"]*summary-gap[^"]*"[^>]*>([\s\S]*?)<\/div>/i,
+    ].map(regex => regex.exec(block)?.[1]).find(Boolean) || '';
+    seenUrls.add(url);
+    results.push({
+      title,
+      url,
+      description: htmlToInlineText(description).slice(0, 400),
+    });
+  }
+  return results;
+}
+
+async function searchBaidu(query, limit, timeout) {
+  let response;
+  try {
+    response = await fetch(`${BAIDU_SEARCH_URL}?${new URLSearchParams({ wd: query })}`, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeout),
+      headers: BAIDU_HEADERS,
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError') throw new Error(`百度检索在 ${Math.round(timeout / 1000)} 秒内未返回。`);
+    throw new Error(`无法连接百度检索：${error.message}`);
+  }
+  if (!response.ok) throw new Error(`百度返回 ${response.status}，无法读取搜索结果。`);
+  if (!/text\/html/i.test(response.headers.get('content-type') || '')) throw new Error('百度没有返回可读的搜索页面。');
+  const html = await response.text();
+  const results = parseBaiduSearchResults(html, limit);
+  if (!results.length) {
+    const title = titleOf(html);
+    if (response.url.includes('wappass.baidu.com') || /安全验证/.test(title)) {
+      throw new Error('百度检索被安全验证拦截，请稍后重试或改用其他引擎。');
+    }
+  }
+  return results;
+}
+
+async function searchOpenWebSearch(entry, query, limit, timeout) {
+  const payload = await runNode(entry, ['search', query, '--limit', String(limit), '--json'], timeout);
+  if (payload.status !== 'ok') throw new Error(payload.error?.message || '未知原因');
+  return {
+    results: (payload.data?.results || []).map(item => ({
+      title: String(item.title || '(无标题)'),
+      url: String(item.url || ''),
+      description: String(item.description || '').replace(/\s+/g, ' ').slice(0, 400),
+    })),
+    engines: payload.data?.engines || [],
+  };
+}
+
 async function fetchDirectly(url, maxChars) {
   const response = await fetch(url, {
     redirect: 'follow',
@@ -138,46 +254,69 @@ export function createWebTools() {
   const webSearch = defineTool({
     name: 'web_search',
     label: '联网搜索',
-    description: '联网搜索公开资料，返回标题、网址与摘要。用于教材之外的延伸资料、官方文档、定义与最新进展。'
-      + '参数：query（检索语句，中英文均可）、limit（返回条数，默认 5，最多 10）。'
+    description: '联网搜索公开资料，返回标题、网址与摘要。中文查询优先用百度，英文查询优先用 open-websearch，失败会自动切换。'
+      + '用于教材之外的延伸资料、官方文档、定义与最新进展。参数：query（检索语句，中英文均可）、limit（返回条数，默认 5，最多 10）。'
       + '只搜不读：需要正文时再对具体网址调用 fetch_page。摘要可能失准，引用事实前必须用 fetch_page 核对原文。',
     parameters: Type.Object({
       query: Type.String({ description: '检索语句' }),
       limit: Type.Optional(Type.Integer({ description: '返回条数，默认 5', minimum: 1, maximum: 10 })),
     }),
     execute: async (_toolCallId, params) => {
-      const query = String(params.query || '').trim();
+      const query = String(params.query || '').replace(/\s+/g, ' ').trim();
       if (!query) return { content: [{ type: 'text', text: '检索语句不能为空。' }], isError: true };
       const limit = Math.min(10, Math.max(1, Number(params.limit) || 5));
       const entry = openWebSearchEntry();
-      if (!entry) {
-        return {
-          content: [{
-            type: 'text', text: '本机没有检测到 open-websearch，联网搜索不可用。请告知用户安装：npm i -g open-websearch。'
-              + '在此之前不要声称搜索过任何内容。',
-          }],
-          isError: true,
-        };
-      }
-      try {
-        const payload = await runNode(entry, ['search', query, '--limit', String(limit), '--json'], SEARCH_TIMEOUT);
-        if (payload.status !== 'ok') {
-          return { content: [{ type: 'text', text: `搜索失败：${payload.error?.message || '未知原因'}` }], isError: true };
+      const engineOrder = hasHan(query) ? ['baidu', 'open-websearch'] : ['open-websearch', 'baidu'];
+      const startedAt = Date.now();
+      const attempts = [];
+      for (const engine of engineOrder) {
+        const remaining = SEARCH_BUDGET - (Date.now() - startedAt);
+        if (remaining < 1000) {
+          attempts.push({ engine, ok: false, error: `搜索总耗时超过 ${SEARCH_BUDGET / 1000} 秒` });
+          continue;
         }
-        const results = payload.data?.results || [];
-        if (!results.length) return { content: [{ type: 'text', text: `「${query}」没有搜到结果。可以换更通用的关键词。` }] };
-        const lines = results.map((item, index) =>
-          `${index + 1}. ${item.title || '(无标题)'}\n   网址：${item.url}\n   摘要：${String(item.description || '').replace(/\s+/g, ' ').slice(0, 300)}`);
-        return {
-          content: [{
-            type: 'text', text: `「${query}」的搜索结果（引擎：${(payload.data?.engines || []).join('、') || '未知'}）：\n\n${lines.join('\n\n')}`
-              + '\n\n提示：摘要可能不准确；引用具体事实、参数或代码前，请用 fetch_page 打开原网页核对。',
-          }],
-          details: { count: results.length },
-        };
-      } catch (error) {
-        return { content: [{ type: 'text', text: `搜索失败：${error.message}` }], isError: true };
+        if (engine === 'open-websearch' && !entry) {
+          attempts.push({ engine, ok: false, error: '未安装' });
+          continue;
+        }
+        try {
+          const timeout = Math.min(engine === 'baidu' ? BAIDU_TIMEOUT : SEARCH_TIMEOUT, remaining);
+          const found = engine === 'baidu'
+            ? { results: await searchBaidu(query, limit, timeout), engines: ['百度网页'] }
+            : await searchOpenWebSearch(entry, query, limit, timeout);
+          attempts.push({ engine, ok: true, count: found.results.length });
+          const results = found.results.slice(0, limit);
+          if (!results.length) continue;
+          const source = engine === 'baidu'
+            ? '百度网页（已过滤推广）'
+            : `open-websearch（${found.engines.join('、') || '未知引擎'}）`;
+          const lines = results.map((item, index) =>
+            `${index + 1}. ${item.title || '(无标题)'}\n   网址：${item.url}\n   摘要：${String(item.description || '').replace(/\s+/g, ' ').slice(0, 300)}`);
+          return {
+            content: [{
+              type: 'text', text: `「${query}」的搜索结果（来源：${source}）：\n\n${lines.join('\n\n')}`
+                + '\n\n提示：摘要可能不准确；引用具体事实、参数或代码前，请用 fetch_page 打开原网页核对。',
+            }],
+            details: { count: results.length, engine, attempts },
+          };
+        } catch (error) {
+          attempts.push({ engine, ok: false, error: error.message });
+        }
       }
+      const labels = { baidu: '百度网页', 'open-websearch': 'open-websearch' };
+      const summary = attempts.map(attempt =>
+        `${labels[attempt.engine]}：${attempt.ok ? '没有可用结果' : `失败（${attempt.error}）`}`).join('；');
+      if (attempts.some(attempt => attempt.ok)) {
+        return {
+          content: [{ type: 'text', text: `「${query}」没有搜到结果（${summary}）。可以换更具体的检索词再试。` }],
+          details: { attempts },
+        };
+      }
+      return {
+        content: [{ type: 'text', text: `搜索失败，没有可用的搜索来源（${summary}）。` }],
+        isError: true,
+        details: { attempts },
+      };
     },
   });
 
@@ -239,11 +378,11 @@ export function probeWebTools() {
   return {
     search: {
       tool: 'web_search',
-      ready: Boolean(entry),
+      ready: true,
       entry: entry || '',
       message: entry
-        ? 'web_search 可用（open-websearch 已安装）。'
-        : 'web_search 未就绪：未找到 open-websearch。在终端运行 npm i -g open-websearch 后重启应用即可。',
+        ? 'web_search 可用：中文查询优先百度，open-websearch 作为补充。'
+        : 'web_search 可用：中文查询优先百度；未找到 open-websearch，英文查询会直接回退百度。',
     },
     fetch: {
       tool: 'fetch_page',

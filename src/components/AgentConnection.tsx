@@ -32,7 +32,7 @@ export default function AgentConnection({ status, active, busy, onChange }: Prop
   const locked = !!working || busy || !!status?.busy;
   const connected = !!status?.connected && provider === status.config.provider;
   const configured = status?.skills.filter(skill => skill.configured).length || 0;
-  // 联网工具只有搜索需要外部安装，抓取始终可用，所以这里只数「就绪」的两项。
+  // 两个联网工具都有内置路径，这里数「就绪」的项；open-websearch 只是可选增强。
   const webReady = [status?.webTools?.search, status?.webTools?.fetch].filter(item => item?.ready).length;
 
   useEffect(() => {
@@ -243,7 +243,7 @@ export default function AgentConnection({ status, active, busy, onChange }: Prop
     </details>
     <details className="agent-details web-tools">
       <summary>联网与外部工具<span>{webReady ? `${webReady} / 2 可用` : '需要检查'}</span><ChevronDown size={15} /></summary>
-      <p className="topic-pack-hint">这两个工具由 Agent 自动调用，也可以在输入框用 <code>/web-search</code> 明确要求联网检索：问「查一下官方文档」「这个库最新版本怎么用」这类教材之外的问题时会用上。搜索依赖本机安装的 <code>open-websearch</code>；抓取有内置兜底，无需额外安装。</p>
+      <p className="topic-pack-hint">这两个工具由 Agent 自动调用，也可以在输入框用 <code>/web-search</code> 明确要求联网检索：问「查一下官方文档」「这个库最新版本怎么用」这类教材之外的问题时会用上。中文搜索优先走内置百度并过滤推广，失败时用本机的 <code>open-websearch</code> 兜底；抓取也有内置兜底，无需额外安装。</p>
       <ul className="web-tool-list">
         {[status?.webTools?.search, status?.webTools?.fetch].filter(Boolean).map(item => <li key={item!.tool} className={item!.ready ? '' : 'is-warning'}>
           <code>{item!.tool}</code>

@@ -82,9 +82,15 @@
 
 这两个工具完全由模型自动调用，界面上原本没有任何入口，用户无法确认它们是否存在或可用。补两处：
 
-- 状态接口新增 `webTools`：`probeWebTools()` 只做本地文件探测（找 `open-websearch` 入口），不发网络请求，可随状态查询频繁调用；设置面板新增「联网与外部工具」折叠区，逐项显示 `web_search` / `fetch_page` 的就绪状态与不可用时的安装命令。
+- 状态接口新增 `webTools`：`probeWebTools()` 只做本地文件探测（找 `open-websearch` 入口），不发网络请求，可随状态查询频繁调用；设置面板新增「联网与外部工具」折叠区，逐项显示 `web_search` / `fetch_page` 的就绪状态。`open-websearch` 现在仅作为可选增强，不再是搜索可用的前提。
 - 工具菜单新增「联网查资料」项（`menuKey: 'web-search'`），点击预填「请联网查一下这些内容，引用官方文档链接：」并聚焦输入框；它复用 `chat` skill，所以不改变教材范围。同一 `id` 对应两个菜单项后，标题与高亮改由 `activeMenu` 决定，避免两个 `chat` 项同时选中。
 - 实测：`web_search` 返回 bing 前三条结果，`fetch_page` 抓到 Node.js 24.0.0 发布说明正文；真实一轮 `ecnu-max` 请求中 progress 出现「正在执行: fetch_page」，回答依据官方 What's New 页而非教材。
+
+### 搜索后端调整（已完成）
+
+- 中文查询优先直连百度网页检索：解析 `result` / `result-op` 卡片的 `mu` 目标网址和摘要，跳过 `data-lp` 推广卡片、推广落地页以及百度自己的聚合搜索页；失败或 0 条结果时回退 `open-websearch`。英文查询仍以 `open-websearch` 为先，未安装或失败时回退百度。
+- 搜索整体设有 35 秒预算，两个引擎的失败原因分别记录；`open-websearch` 未安装不再让 `web_search` 直接不可用。
+- 实测：`什么是Matlab`、`华东师范大学 缓考`、`独立同分布 与 相互独立 区别 反例`、`当前概率论与数理统计相关的最新热点` 均在约 1 秒内返回相关百度结果，Matlab 查询的前两条推广被过滤；模拟未安装 `open-websearch` 时中文、英文查询仍可用；模拟百度连接失败时中文查询回退 `open-websearch`；`fetch_page` 仍可用内置抓取读取 MathWorks 页面。
 
 ## Phase 4：Obsidian 原生目录与产物管理
 
