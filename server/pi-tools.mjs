@@ -8,8 +8,30 @@ import { buildIndex, searchIndex, defaultKey, backfillIndexOcr, inspectTextbookI
 import { looksGarbledPage } from '../shared/text-layer.mjs';
 import { transcribePdfPage, visionApiKey } from './reference-text.mjs';
 import { renderLectureVideo as renderVideo } from './video-render.mjs';
+import { deleteArtifact, listArtifacts, renameArtifact } from './course-store.mjs';
 
 const readPagesScript = fileURLToPath(new URL('../skills/textbook-parse/scripts/read-pages.mjs', import.meta.url));
+
+const ARTIFACT_KIND_LABELS = {
+  quiz: '练习卡片',
+  markdown: '讲解笔记',
+  mindmap: '思维导图',
+  'knowledge-graph': '知识图谱',
+  slides: '课件',
+  video: '视频',
+  file: '文件',
+};
+
+function artifactToolFacts(item) {
+  const facts = [ARTIFACT_KIND_LABELS[item.kind] || item.kind];
+  if (item.questionCount !== undefined) facts.push(`${item.questionCount} 道题`);
+  if (item.nodeCount !== undefined) facts.push(`${item.nodeCount} 个节点、${item.edgeCount} 条连线`);
+  if (item.slideCount) facts.push(`${item.slideCount} 页幻灯片`);
+  if (item.chapterCount) facts.push(`${item.chapterCount} 个章节 PDF`);
+  if (item.contentLength !== undefined) facts.push(`${item.contentLength} 字符`);
+  if (item.filename) facts.push(item.filename);
+  return facts.join(' · ');
+}
 
 async function readableFile(path) {
   try { await readFile(path); return true; }
@@ -36,7 +58,7 @@ function runScript(args, env = {}) {
 }
 
 export function createPiTools(context) {
-  const { textbookPath, textbookDir, outputsDir, courseDir } = context;
+  const { courseId, textbookPath, textbookDir, outputsDir, courseDir } = context;
 
   // 教材读取脚本只抽 PDF 文字层；扫描页（无文字层）和文字层乱码的页这里用视觉模型补做转写
   // （失败回落本地 OCR），并把结果写回 source.json 与 page-N.txt，和辅助资料的提取一致。
@@ -175,6 +197,109 @@ export function createPiTools(context) {
       } catch (error) {
         return {
           content: [{ type: 'text', text: `列出文件失败：${error.message}` }],
+          details: { error: error.message },
+          isError: true,
+        };
+      }
+    },
+  });
+
+  const listArtifactsTool = defineTool({
+    name: 'list_artifacts',
+    label: '列出学习资料',
+    description: '列出当前课程“学习资料”里保存的生成资料（练习卡片、讲解笔记、思维导图、知识图谱、课件、视频、文件），'
+      + '返回 id、类型、标题、题量等摘要和记录文件路径。用于查重、确认要改名或删除的资料。'
+      + '注意：这是资料库记录，不是 list_outputs 返回的 outputs 文件；需要看完整内容时，可读取返回的 file 路径。'
+      + '练习卡片显示的是这些结果记录，只改 outputs/quizzes 下的题文件不会改变卡片。',
+    parameters: Type.Object({
+      kind: Type.Optional(Type.Union([
+        Type.Literal('quiz'), Type.Literal('markdown'), Type.Literal('mindmap'), Type.Literal('knowledge-graph'),
+        Type.Literal('slides'), Type.Literal('video'), Type.Literal('file'),
+      ], { description: '只列出某一类资料。' })),
+      query: Type.Optional(Type.String({ description: '按资料标题或 id 中的文字筛选。' })),
+    }),
+    execute: async (_toolCallId, params) => {
+      try {
+        const all = await listArtifacts(courseId);
+        const query = params.query?.trim().toLowerCase();
+        const items = all.filter(item => (!params.kind || item.kind === params.kind)
+          && (!query || item.title.toLowerCase().includes(query) || item.id.toLowerCase().includes(query)));
+        if (!items.length) {
+          const text = all.length
+            ? `没有符合筛选条件的学习资料；资料库共有 ${all.length} 份，可去掉 kind/query 再列一次。`
+            : '学习资料库里还没有生成资料。';
+          return { content: [{ type: 'text', text }], details: { total: all.length, items: [] } };
+        }
+        const lines = items.map((item, index) => {
+          const name = `《${item.title}》`;
+          const id = item.id;
+          const file = item.path;
+          const updated = item.savedAt ? `，文件更新时间 ${item.savedAt}` : '';
+          return `${index + 1}. ${name}（${artifactToolFacts(item)}）\n   id: ${id}\n   file: ${file}${updated}`;
+        });
+        const text = `学习资料库中有 ${all.length} 份生成资料${items.length === all.length ? '' : `，符合条件的有 ${items.length} 份`}：\n`
+          + `${lines.join('\n')}\n\n`
+          + '要改标题用 rename_artifact，要从资料库删除用 delete_artifact；删除只移走资料库记录，不删除 outputs 中的成品文件。';
+        return { content: [{ type: 'text', text }], details: { total: all.length, items } };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `列出学习资料失败：${error.message}` }],
+          details: { error: error.message },
+          isError: true,
+        };
+      }
+    },
+  });
+
+  const renameArtifactTool = defineTool({
+    name: 'rename_artifact',
+    label: '重命名学习资料',
+    description: '修改一份生成资料在“学习资料”里的标题。只改资料库里的标题，不改题目或正文，'
+      + '也不重命名 outputs 下的成品文件。先用 list_artifacts 找到资料 id；新标题最多 200 个字符。',
+    parameters: Type.Object({
+      id: Type.String({ description: '要改名的生成资料 id（由 list_artifacts 返回）' }),
+      title: Type.String({ description: '新的资料标题' }),
+    }),
+    execute: async (_toolCallId, params) => {
+      try {
+        const updated = await renameArtifact(courseId, params.id, params.title);
+        return {
+          content: [{ type: 'text', text: `已把资料 ${updated.id} 的标题改为“${updated.title}”。` }],
+          details: updated,
+        };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `重命名学习资料失败：${error.message}` }],
+          details: { error: error.message },
+          isError: true,
+        };
+      }
+    },
+  });
+
+  const deleteArtifactTool = defineTool({
+    name: 'delete_artifact',
+    label: '删除学习资料记录',
+    description: '把一份生成资料从“学习资料”资料库中移除：只移走资料库记录，不删除 outputs 下的成品、图片或源文件。'
+      + '记录会移到 outputs/.build/artifact-trash 以便人工恢复；旧对话里已显示的卡片不会因此被改写。'
+      + '只在用户明确要求删除这份资料时调用；先用 list_artifacts 核对 id，不确定删哪一份时先向用户确认。',
+    parameters: Type.Object({
+      id: Type.String({ description: '要删除的生成资料 id（由 list_artifacts 返回）' }),
+    }),
+    execute: async (_toolCallId, params) => {
+      try {
+        const removed = await deleteArtifact(courseId, params.id);
+        return {
+          content: [{
+            type: 'text',
+            text: `已从学习资料库移除《${removed.title}》（id ${removed.id}）。记录已移到 ${removed.trashPath}；`
+              + 'outputs 中的成品文件没有删除，旧对话里已经显示的卡片文字也不会被改写。',
+          }],
+          details: removed,
+        };
+      } catch (error) {
+        return {
+          content: [{ type: 'text', text: `删除学习资料失败：${error.message}` }],
           details: { error: error.message },
           isError: true,
         };
@@ -321,5 +446,5 @@ export function createPiTools(context) {
     },
   });
 
-  return [readTextbookPages, readFileTool, writeFileTool, listOutputsTool, searchTextbookTool, renderLectureVideoTool];
+  return [readTextbookPages, readFileTool, writeFileTool, listOutputsTool, listArtifactsTool, renameArtifactTool, deleteArtifactTool, searchTextbookTool, renderLectureVideoTool];
 }

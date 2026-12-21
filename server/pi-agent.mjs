@@ -402,6 +402,7 @@ ${videoInstructions}
 当用户需要图谱、课件、视频、文档等学习资料时，将真实结果写入 ${context.outputsDir} 下对应的类型子目录，同时将界面展示内容写入 ${resultPath}（UTF-8 JSON 对象，id 为 ${resultId}，title 为资料标题）。
 根据结果选择 kind 及字段：markdown 使用 content；quiz 使用 questions:[{id,prompt,knowledgePoint?,difficulty?,page?,hints?,answer?,explanation?}]；mindmap 使用 nodes:[{id,label,page?}]、edges:[{source,target,label?}]；knowledge-graph 必须读取知识图谱 Skill 及其 references/schema.md，使用 schemaVersion:2；PDF 课件使用 kind:slides、chapters:[{title,url,filename?}]；文字课件使用 kind:slides、slides:[{title,content}]；video 或 file 使用 url 和可选 filename。
 指定的 ${resultPath} 是待检查的结果文件，只写此 JSON，不另写 result-*.json，也不覆盖历史资料。
+学习资料管理：界面资料库里显示的是 outputs/.build/artifacts/result-<id>.json 这些结果记录（练习卡片尤其如此），不是 outputs/quizzes 下的题文件，list_outputs 也不会列出这些记录。需要核对已有资料、改标题或清理旧版本时，必须使用 list_artifacts、rename_artifact、delete_artifact 工具；不要用 shell、PowerShell 或 Python 直接移动、改写这些 result-*.json，也不要通过复制历史 result 文件来“备份”或“修复”资料库。只有当用户明确要求删除某份资料（或确认了要删除的范围）时才调用 delete_artifact；它只移除资料库记录，不删除 outputs 里的成品文件。用户要求修改内容时，不要为了更新界面而手工编辑旧 result 文件；应按本轮结果协议生成新的资料，旧版本是否删除要在用户确认后再处理。同一标题的新资料不会自动覆盖或合并旧资料。
 本界面支持 Markdown 表格、图片，以及逐题练习卡片、上述知识结构和课件资料。静态图可保存为 outputs/notes/ 中的 PNG 或 SVG，并用 Markdown 图片语法引用实际文件。`;
     const structureScope = ['section', 'chapter'].includes(request.scope)
       ? `本次范围是${request.scope === 'section' ? '当前节' : '当前章'}。${request.chapter
@@ -424,6 +425,7 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
     if (template) yield { type: 'progress', message: `${templateTitle}。${status.latex.message}` };
 
     const piTools = createPiTools({
+      courseId: request.book.id,
       textbookPath: context.textbookPath,
       textbookDir: context.textbookDir,
       outputsDir: context.outputsDir,
@@ -464,7 +466,7 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
       model,
       modelRuntime,
       thinkingLevel,
-      tools: ['read', shellTool, 'edit', 'write', 'write_file', 'read_textbook_pages', 'read_file', 'list_outputs', 'search_textbook_pages', 'render_lecture_video', 'web_search', 'fetch_page', 'github_repo', 'obsidian_note'],
+      tools: ['read', shellTool, 'edit', 'write', 'write_file', 'read_textbook_pages', 'read_file', 'list_outputs', 'list_artifacts', 'rename_artifact', 'delete_artifact', 'search_textbook_pages', 'render_lecture_video', 'web_search', 'fetch_page', 'github_repo', 'obsidian_note'],
       customTools: [...piTools, ...webTools, ...githubTools, ...obsidianTools],
       resourceLoader: loader,
       sessionManager: SessionManager.inMemory(),

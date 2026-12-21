@@ -903,6 +903,87 @@ export async function updateMindmapNode(id, artifactId, nodeId, value) {
   });
 }
 
+// 供界面和 Copilot 共用的资料摘要。正文可能很大，管理工具只需要认出是哪一份。
+function artifactSummary(artifact) {
+  const summary = {
+    id: artifact.id,
+    kind: artifact.kind,
+    title: artifact.title,
+    path: `outputs/${BUILD_ARTIFACTS}/result-${recordName(artifact.id)}.json`,
+  };
+  if (artifact.source?.scope) summary.source = artifact.source.scope;
+  if (artifact.kind === 'quiz') summary.questionCount = artifact.questions.length;
+  else if (['mindmap', 'knowledge-graph'].includes(artifact.kind)) {
+    summary.nodeCount = artifact.nodes.length;
+    summary.edgeCount = artifact.edges.length;
+  } else if (artifact.kind === 'slides') {
+    summary.slideCount = artifact.slides?.length || 0;
+    summary.chapterCount = artifact.chapters?.length || 0;
+  } else if (artifact.kind === 'markdown') summary.contentLength = artifact.content.length;
+  else if (['video', 'file'].includes(artifact.kind) && artifact.filename) summary.filename = artifact.filename;
+  return summary;
+}
+
+export async function listArtifacts(id) {
+  const record = await courseRecord(id);
+  const artifacts = await artifactsFor(record);
+  const summaries = await Promise.all(artifacts.map(async (artifact) => {
+    const path = await safePath(record.courseDir, 'outputs', BUILD_ARTIFACTS, `result-${recordName(artifact.id)}.json`);
+    let savedAt = null;
+    try { savedAt = (await stat(path)).mtime.toISOString(); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    return { ...artifactSummary(artifact), savedAt };
+  }));
+  return summaries.sort((a, b) => (b.savedAt || '').localeCompare(a.savedAt || '') || a.title.localeCompare(b.title, 'zh-CN'));
+}
+
+export async function renameArtifact(id, artifactId, title) {
+  if (typeof title !== 'string') fail(400, '资料标题不能为空。');
+  const next = title.trim();
+  if (!next) fail(400, '资料标题不能为空。');
+  if (next.length > 200) fail(400, '资料标题最多 200 个字符。');
+  const record = await courseRecord(id);
+  return serial(id, async () => {
+    const path = await safePath(record.courseDir, 'outputs', BUILD_ARTIFACTS, `result-${recordName(artifactId)}.json`);
+    // 同 ID 生成进行中时，以生成前快照为准，避免改写 Agent 的临时结果。
+    const snapshot = [...(generationSnapshots.get(id) || [])].find(items => items.has(artifactId));
+    const saved = snapshot?.get(artifactId) ?? await readJson(path);
+    if (saved === undefined) fail(404, '没有找到这份生成资料。');
+    const artifact = normalizeArtifact(record, saved, { historicalRead: true });
+    if (artifact.id !== artifactId) fail(400, '生成资料的 ID 与文件名不一致。');
+    if (artifact.title === next) {
+      const info = await stat(path);
+      return { ...artifactSummary(artifact), savedAt: info.mtime.toISOString() };
+    }
+    const updated = { ...artifact, title: next };
+    await writeJson(path, updated);
+    updateGenerationSnapshots(id, updated);
+    return { ...artifactSummary(updated), savedAt: (await stat(path)).mtime.toISOString() };
+  });
+}
+
+export async function deleteArtifact(id, artifactId) {
+  const record = await courseRecord(id);
+  return serial(id, async () => {
+    const filename = `result-${recordName(artifactId)}.json`;
+    const path = await safePath(record.courseDir, 'outputs', BUILD_ARTIFACTS, filename);
+    const saved = await readJson(path);
+    if (saved === undefined) fail(404, '没有找到这份生成资料。');
+    const artifact = normalizeArtifact(record, saved, { historicalRead: true });
+    if (artifact.id !== artifactId) fail(400, '生成资料的 ID 与文件名不一致。');
+    const folder = `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`;
+    await makeDirectory(record.courseDir, 'outputs', BUILD_DIR, 'artifact-trash', folder);
+    const target = await safePath(record.courseDir, 'outputs', BUILD_DIR, 'artifact-trash', folder, filename);
+    await rename(path, target);
+    // 生成期间界面读取的是开始前的快照；把本次删除同步进去，避免它仍然显示在资料库。
+    for (const snapshot of generationSnapshots.get(id) || []) snapshot.delete(artifactId);
+    return {
+      ...artifactSummary(artifact),
+      trashPath: `outputs/${BUILD_DIR}/artifact-trash/${folder}/${filename}`,
+    };
+  });
+}
+
 async function artifactsFor(record) {
   // Do not display an Agent's drafts or temporary overwrites during generation.
   const active = [...(generationSnapshots.get(record.id) || [])][0];
