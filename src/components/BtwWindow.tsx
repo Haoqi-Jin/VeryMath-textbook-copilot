@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { AlertCircle, ArrowUp, Brain, Check, ChevronRight, LoaderCircle, Quote, Sparkles, Square } from 'lucide-react';
-import type { Message, PromptImage, Scope, SkillRequest } from '../lib/types';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { AlertCircle, ArrowUp, Brain, Check, ChevronDown, ChevronRight, FileText, LoaderCircle, Plus, Quote, Sparkles, Square, X } from 'lucide-react';
+import type { CourseReference, Message, PromptImage, Scope, SkillRequest } from '../lib/types';
 import { runSkill } from '../lib/skill-client';
+import { listReferences } from '../lib/storage';
 import { takeBtwSeed, type BtwSeed } from '../lib/btw-session';
 import { promptImageUrl } from '../lib/image-attachments';
 import Markdown from './Markdown';
@@ -39,6 +40,15 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
   const [seed] = useState<BtwSeed | null>(() => takeBtwSeed(branchId));
   const [messages, setMessages] = useState<BranchMessage[]>([]);
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
+  // 旁支的资料选择是独立副本：可以在这里增减，只影响旁支后续请求，主窗口不变。
+  const [referenceIds, setReferenceIds] = useState<string[]>(() => seed?.referenceIds ?? []);
+  const [referenceItems, setReferenceItems] = useState<CourseReference[]>([]);
+  const [referenceMenuOpen, setReferenceMenuOpen] = useState(false);
+  const [referenceLoading, setReferenceLoading] = useState(true);
+  const [referenceLoaded, setReferenceLoaded] = useState(false);
+  const [referenceError, setReferenceError] = useState('');
+  const [referenceRefresh, setReferenceRefresh] = useState(0);
+  const referenceMenuRef = useRef<HTMLDivElement>(null);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -55,6 +65,34 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
     document.title = 'VeryMath · 旁支对话';
     if (seed.theme) document.documentElement.dataset.theme = seed.theme;
   }, [seed]);
+
+  // 读取课程完整资料列表，供旁支独立添加/移除；主窗口自己的选择不受影响。
+  useEffect(() => {
+    if (!seed) return;
+    const controller = new AbortController();
+    setReferenceLoading(true);
+    setReferenceError('');
+    listReferences(seed.book.id, controller.signal).then(items => {
+      setReferenceItems(items);
+      setReferenceLoaded(true);
+      setReferenceIds(current => current.filter(id => items.some(item => item.id === id)));
+    }).catch(error => {
+      if (!controller.signal.aborted) setReferenceError(error instanceof Error ? error.message : '读取课程资料失败。');
+    }).finally(() => { if (!controller.signal.aborted) setReferenceLoading(false); });
+    return () => controller.abort();
+  }, [seed, referenceRefresh]);
+
+  useEffect(() => {
+    if (!referenceMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (referenceMenuRef.current?.contains(event.target as Node)) return;
+      setReferenceMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setReferenceMenuOpen(false); };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown); };
+  }, [referenceMenuOpen]);
 
   // 关闭小窗时停止仍在生成的回答。
   useEffect(() => () => { controllerRef.current?.abort(); }, []);
@@ -104,7 +142,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
     setBusy(true);
     const request: SkillRequest = {
       skillId: seed.skillId,
-      referenceIds: seed.referenceIds,
+      referenceIds,
       ...(seed.skillId === 'slides' && seed.templateId ? { templateId: seed.templateId } : {}),
       book: { id: seed.book.id, title: seed.book.title, filename: seed.book.filename, totalPages: seed.book.totalPages, local: seed.book.local },
       chapter: seed.chapter, page: seed.page, scope: seed.scope,
@@ -154,11 +192,18 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
     send(question);
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+  function onKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       if (!busyRef.current) submit();
     }
+  }
+
+  function toggleReference(id: string, checked: boolean) {
+    setReferenceIds(current => {
+      if (checked) return current.includes(id) || current.length >= 50 ? current : [...current, id];
+      return current.filter(item => item !== id);
+    });
   }
 
   if (!seed) {
@@ -171,7 +216,11 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
   }
 
   const sourcePage = pageLabel(seed);
-  const referenceTitles = seed.references.map(reference => reference.title).join('、');
+  // 资料接口尚未返回或失败时，至少还能用启动快照里的已选项做移除；接口成功后才开放“添加”。
+  const referenceOptions = referenceLoaded ? referenceItems : (referenceItems.length ? referenceItems : seed.references);
+  const referenceTitles = referenceOptions.filter(item => referenceIds.includes(item.id)).map(item => item.title).join('、');
+  const hasReferenceControls = referenceOptions.length > 0 || referenceIds.length > 0;
+  const canAddReferences = referenceLoaded && referenceItems.some(item => !referenceIds.includes(item.id));
 
   return <div className="btw-window">
     <section className="btw-window-context" aria-label="已继承的上下文">
@@ -181,7 +230,37 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
         <span className="btw-window-chip">{scopeLabels[seed.scope]}</span>
         {sourcePage && <span className="btw-window-chip">{sourcePage}</span>}
         {seed.pageText && <span className="btw-window-chip">当前页正文</span>}
-        {seed.references.length > 0 && <span className="btw-window-chip" title={referenceTitles}>辅助资料 {seed.references.length} 份</span>}
+        {hasReferenceControls && <div className="btw-reference-control" ref={referenceMenuRef}>
+          <button type="button" className="btw-window-chip btw-window-chip-button btw-reference-trigger" aria-expanded={referenceMenuOpen} aria-haspopup="true" title={referenceTitles || '本轮没有辅助资料'} onClick={() => setReferenceMenuOpen(open => !open)}>
+            辅助资料 {referenceIds.length} 份<ChevronDown size={11} />
+          </button>
+          {canAddReferences && <button type="button" className="btw-window-chip btw-window-chip-button" title="添加辅助资料" onClick={() => setReferenceMenuOpen(true)}><Plus size={11} />添加</button>}
+          {referenceMenuOpen && <div className="btw-reference-menu" role="dialog" aria-label="选择旁支使用的辅助资料">
+            <div className="btw-reference-menu-head">
+              <strong>本轮资料</strong>
+              <button type="button" className="btw-reference-menu-close" aria-label="关闭资料选择" onClick={() => setReferenceMenuOpen(false)}><X size={14} /></button>
+            </div>
+            <p className="btw-reference-note">只影响旁支之后的提问；主窗口的资料选择不变。</p>
+            {referenceError && <div className="btw-reference-error" role="alert"><AlertCircle size={14} /><span>{referenceError}</span><button type="button" onClick={() => setReferenceRefresh(value => value + 1)}>重试</button></div>}
+            {referenceOptions.length ? <div className="btw-reference-list">
+              {referenceOptions.map(item => {
+                const checked = referenceIds.includes(item.id);
+                return <label className="btw-reference-option" key={item.id}>
+                  <input type="checkbox" checked={checked} disabled={!checked && referenceIds.length >= 50} onChange={event => toggleReference(item.id, event.target.checked)} />
+                  <FileText size={13} />
+                  <span title={item.title}>{item.title}</span>
+                </label>;
+              })}
+            </div>
+              : referenceLoading ? <p className="btw-reference-status"><LoaderCircle size={14} className="spin" />正在读取课程资料…</p>
+                : !referenceError && <p className="btw-reference-status">课程里还没有辅助资料。</p>}
+            <div className="btw-reference-menu-foot">
+              <span>{referenceLoading ? '正在同步…' : `${referenceIds.length} / 50 份`}</span>
+              {referenceIds.length > 0 && <button type="button" onClick={() => setReferenceIds([])}>清空</button>}
+              <button type="button" className="btw-reference-done" onClick={() => setReferenceMenuOpen(false)}>完成</button>
+            </div>
+          </div>}
+        </div>}
         {seed.artifact && <span className="btw-window-chip" title={seed.artifact.title}>资料：{seed.artifact.title}</span>}
         {seed.images.length > 0 && <span className="btw-window-chip">附图 {seed.images.length} 张</span>}
       </div>
@@ -216,7 +295,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
     </main>
 
     <form className="btw-window-composer" onSubmit={submit}>
-      <textarea value={input} onChange={event => setInput(event.target.value)} onKeyDown={onKeyDown}
+      <textarea value={input} onChange={event => setInput(event.target.value)} onKeyDown={onKeyDown} onFocus={() => setReferenceMenuOpen(false)}
         placeholder="继续追问…（Enter 发送，Shift+Enter 换行）" aria-label="继续追问" rows={2} />
       {busy
         ? <button type="button" className="btw-window-stop" onClick={stop} title="停止生成" aria-label="停止生成"><Square size={15} /></button>

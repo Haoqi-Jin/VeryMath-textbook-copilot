@@ -91,7 +91,7 @@ const ConversationMessages = memo(function ConversationMessages({ messages, book
 
 interface Props {
   references: CourseReference[]; referenceQuestionId: number; onRemoveReference: (id: string) => void;
-  book: Book; page: number; chapter?: Chapter; selectedText: string; onClearSelection: () => void; onShowTextbook: () => void;
+  book: Book; page: number; chapter?: Chapter; selectedText: string; onClearSelection: () => void; onShowTextbook: () => void; onShowReferences: () => void;
   contextArtifact?: Artifact; onClearArtifact: () => void;
   skills: SkillInfo[]; messages: Message[]; busy: boolean; running: boolean; images: PromptImage[]; onAddImage: (image: PromptImage) => void; onRemoveImage: (id: string) => void; onSend: (id: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: KnowledgeGraphDetail, templateId?: string, pageRange?: PageRange, images?: PromptImage[]) => void;
   thinkingLevel: ThinkingLevel; onThinkingLevel: (next: ThinkingLevel) => void;
@@ -121,6 +121,7 @@ export default function CopilotPanel(props: Props) {
   // 斜杠命令菜单只跟随输入框里的命令前缀；选中后会写入 /命令 文本，不设置持久的工具状态。
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [commandIndex, setCommandIndex] = useState(0);
+  const [referencesOpen, setReferencesOpen] = useState(false);
   // 本轮运行时按回车只暂存内容，用一次提示告诉用户"已经记住了"。
   const [queuedHint, setQueuedHint] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -128,6 +129,7 @@ export default function CopilotPanel(props: Props) {
   const stickToBottom = useRef(true);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const skillMenu = useRef<HTMLDivElement>(null);
+  const referenceMenu = useRef<HTMLDivElement>(null);
   // 宽屏时头部并进顶栏，与教材工具栏同排；窄屏回退到面板内。
   const headerSlot = useHeaderSlot('header-copilot-slot');
   const compactHeader = useWideHeader() && Boolean(headerSlot);
@@ -198,7 +200,7 @@ export default function CopilotPanel(props: Props) {
     observer.observe(container);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => { setPrompt(''); setScope('none'); setRangeStart(String(page)); setRangeEnd(String(page)); setTemplateId(''); setKnowledgeGraphDetail('overview'); setSkillsOpen(false); }, [book.id]);
+  useEffect(() => { setPrompt(''); setScope('none'); setRangeStart(String(page)); setRangeEnd(String(page)); setTemplateId(''); setKnowledgeGraphDetail('overview'); setSkillsOpen(false); setReferencesOpen(false); }, [book.id]);
 
   // 本轮任务结束后把焦点交还输入框：用户常在生成过程中先把下一句想好，
   // 结束时直接回车就能发出去，不用再点一次鼠标。
@@ -225,6 +227,20 @@ export default function CopilotPanel(props: Props) {
     document.addEventListener('keydown', onKeyDown);
     return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown); };
   }, [skillsOpen]);
+
+  // 资料菜单里的删除只改本轮选择，不碰课程文件；菜单卸载时收起来，避免下次误弹。
+  useEffect(() => {
+    if (!referencesOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (referenceMenu.current?.contains(event.target as Node)) return;
+      setReferencesOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setReferencesOpen(false); };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown); };
+  }, [referencesOpen]);
+  useEffect(() => { if (!props.references.length) setReferencesOpen(false); }, [props.references.length]);
 
   useEffect(() => {
     if (!slashMenuOpen || !filteredCommands.length) return;
@@ -335,7 +351,24 @@ export default function CopilotPanel(props: Props) {
     <div className="composer-area">
       {props.references.length > 0 && <div className="composer-references" aria-label="本轮参考的教材与资料">
         <span title={book.title}>教材</span>
-        {!textbookTask && <span title={props.references.map(reference => reference.title).join('\n')}>{props.references.length} 份资料</span>}
+        {!textbookTask && <div className="composer-reference-control" ref={referenceMenu}>
+          <button type="button" className="composer-reference-trigger" aria-expanded={referencesOpen} aria-haspopup="true" title="查看并移除本轮使用的资料" onClick={() => setReferencesOpen(open => !open)}>
+            {props.references.length} 份资料<ChevronDown size={11} />
+          </button>
+          {referencesOpen && <div className="composer-reference-menu" role="group" aria-label="本轮使用的辅助资料">
+            <div className="composer-reference-head"><strong>本轮资料</strong><small>移除只影响之后的提问，不会删除课程里的资料。</small></div>
+            <div className="composer-reference-list">
+              {props.references.map(reference => <div className="composer-reference-item" key={reference.id}>
+                <FileText size={13} />
+                <span title={reference.title}>{reference.title}</span>
+                <button type="button" className="composer-reference-remove" aria-label={`移除资料：${reference.title}`} title="本轮不再使用" onClick={() => props.onRemoveReference(reference.id)}><X size={13} /></button>
+              </div>)}
+            </div>
+            <button type="button" className="composer-reference-manage" onClick={() => { setReferencesOpen(false); props.onShowReferences(); }}>
+              <LibraryBig size={14} />管理全部资料
+            </button>
+          </div>}
+        </div>}
       </div>}
       {contextArtifact && <div className="selection-context artifact-context"><FileSliders size={14} /><span title={contextArtifact.title}>正在讨论：{contextArtifact.title}</span><button className="icon-button" onClick={props.onClearArtifact} aria-label="清除资料上下文"><X size={14} /></button></div>}
       {selectedText && <div className="selection-context"><Quote size={14} /><span title={selectedText}>{currentScope === 'selection' ? '本轮选文：' : '已选文字（本轮未使用）：'}{selectedText}</span><button className="icon-button" onClick={props.onClearSelection} aria-label="清除选中内容"><X size={14} /></button></div>}
@@ -363,6 +396,7 @@ export default function CopilotPanel(props: Props) {
             setSkillsOpen(commandQueryFromInput(value) !== null);
             setCommandIndex(0);
           }}
+          onFocus={() => setReferencesOpen(false)}
           onPaste={handlePaste}
           className={busy && prompt.trim() && !btwCommand ? 'is-queued' : undefined}
           placeholder={props.images.length ? '关于这些图片，你想了解什么？' : busy ? '可以先写下一句；输入 /btw 旁支提问，主线任务不中断…' : '关于这本教材，你想了解什么？输入 / 调用工具，默认自由问答'}
