@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { AlertCircle, ArrowUp, Brain, Check, ChevronRight, CornerDownLeft, LoaderCircle, Quote, Sparkles, Square, X } from 'lucide-react';
+import { AlertCircle, ArrowUp, Brain, Check, ChevronRight, LoaderCircle, Quote, Sparkles, Square } from 'lucide-react';
 import type { Message, PromptImage, Scope, SkillRequest } from '../lib/types';
 import { runSkill } from '../lib/skill-client';
 import { takeBtwSeed, type BtwSeed } from '../lib/btw-session';
@@ -174,14 +174,6 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
   const referenceTitles = seed.references.map(reference => reference.title).join('、');
 
   return <div className="btw-window">
-    <header className="btw-window-header">
-      <div className="btw-window-title">
-        <CornerDownLeft size={18} />
-        <div><strong>旁支对话</strong><small>独立小窗 · 不写入主线</small></div>
-      </div>
-      <button type="button" className="btw-window-close" aria-label="关闭旁支小窗" title="关闭旁支小窗" onClick={() => window.close()}><X size={17} /></button>
-    </header>
-
     <section className="btw-window-context" aria-label="已继承的上下文">
       <div className="btw-window-book" title={seed.book.title}>{seed.book.title}</div>
       <div className="btw-window-chips">
