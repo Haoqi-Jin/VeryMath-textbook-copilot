@@ -44,6 +44,11 @@ export default function QuizView({ artifact, book, onPage, onAction, onBatchActi
     setIndex(next);
     requestAnimationFrame(() => { heading.current?.focus(); heading.current?.scrollIntoView({ block: 'nearest' }); });
   }
+  function hasDraft(questionId: string) {
+    const saved = drafts[questionId];
+    // 这里必须返回布尔值：JSX 的条件表达式若得到数字 0，会把 0 当作文字渲染在题号后面。
+    return Boolean((saved?.answer || '').trim() || saved?.images.length);
+  }
   function submitBatch() {
     const responses = artifact.questions
       .map(item => ({ question: item, answer: (drafts[item.id]?.answer || '').trim() }))
@@ -115,7 +120,7 @@ export default function QuizView({ artifact, book, onPage, onAction, onBatchActi
       {!onBatchAction && <p className="quiz-notice">请等待当前任务完成后再提交作答。</p>}
     </section> : <>
       <nav className="quiz-navigation" aria-label="选择练习题">
-        {artifact.questions.map((item, position) => <button key={item.id} aria-label={`第 ${position + 1} 题`} aria-current={position === index ? 'step' : undefined} onClick={() => navigate(position)}>{position + 1}{((drafts[item.id]?.answer || '').trim() || (drafts[item.id]?.images.length ?? 0)) && <span className="quiz-draft-dot" aria-label="已填写作答"/>}</button>)}
+        {artifact.questions.map((item, position) => <button key={item.id} aria-label={`第 ${position + 1} 题`} aria-current={position === index ? 'step' : undefined} onClick={() => navigate(position)}>{position + 1}{hasDraft(item.id) && <span className="quiz-draft-dot" aria-label="已填写作答"/>}</button>)}
       </nav>
       <article className="quiz-card">
         <div className="quiz-meta"><span>{question.knowledgePoint || '知识点练习'}</span>{question.difficulty && <span>{question.difficulty}</span>}{question.page && <button className="text-button" onClick={() => onPage(question.page!)}><BookOpen size={14}/>PDF 第 {question.page} 页</button>}</div>
