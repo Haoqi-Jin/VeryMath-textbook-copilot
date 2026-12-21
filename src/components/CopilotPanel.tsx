@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
+import { memo, useEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, Globe, LibraryBig, LoaderCircle, Maximize2, Minimize2, Network, Plus, Quote, RotateCw, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History, type LucideIcon } from 'lucide-react';
 import type { Artifact, Book, BtwLaunchContext, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, PromptImage, Scope, SkillId, SkillInfo, ThinkingLevel } from '../lib/types';
@@ -60,6 +60,35 @@ function parseSlashCommand(value: string): { command: SlashCommand; rest: string
   return { command, rest: (match[2] || '').trim() };
 }
 
+// 对话区只依赖消息和当前教材。输入框里的每个字符都会更新 CopilotPanel，
+// 把消息列表单独记忆化，避免长对话在打字时跟着重渲染和重新排版。
+const ConversationMessages = memo(function ConversationMessages({ messages, book, busy, onArtifact, onRegenerate }: {
+  messages: Message[]; book: Book; busy: boolean;
+  onArtifact: (artifact: Artifact) => void; onRegenerate: (messageId: string) => void;
+}) {
+  const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
+  return <div className="messages" aria-live="polite">{messages.map(message => <article key={message.id} className={`message message-${message.role}`}>
+    {message.role === 'assistant' && <div className="message-name"><Sparkles size={14} /> Copilot</div>}
+    {message.references?.length ? <div className="message-references">{message.references.map(reference => <a key={reference.id} href={reference.url} target="_blank" rel="noreferrer"><FileText size={12} />{reference.title}</a>)}</div> : null}
+    {message.thinking ? <div className={`message-thinking${expandedThinking[message.id] ? ' is-open' : ''}`}>
+      <button type="button" className="message-thinking-toggle" aria-expanded={Boolean(expandedThinking[message.id])} onClick={() => setExpandedThinking(current => ({ ...current, [message.id]: !current[message.id] }))}>
+        <ChevronRight size={13} className="message-thinking-arrow" />
+        <Brain size={13} />
+        <span>{message.status === 'running' && !message.content ? '正在思考…' : `思考过程（${message.thinking.length} 字）`}</span>
+      </button>
+      {expandedThinking[message.id] && <div className="message-thinking-body">{message.thinking}</div>}
+    </div> : null}
+    {message.content && <Markdown book={book}>{message.content}</Markdown>}
+    {message.status === 'running' && <TaskProgress message={message} />}
+    {(message.status === 'error' || message.status === 'stopped') && <div className="message-error"><AlertCircle size={15} /><span>{message.progress || '暂时无法完成，请稍后重试。'}</span></div>}
+    {message.artifacts?.map(artifact => <button className="artifact-message" key={artifact.id} onClick={() => onArtifact(artifact)}><FileSliders size={18} /><span>{artifact.title}<small>点击在左侧查看</small></span><ArrowUpRight size={16} /></button>)}
+    {message.status === 'done' && !message.content && !message.artifacts?.length && <div className="message-progress"><Check size={14} />已完成</div>}
+    {message.role === 'assistant' && message.status !== 'running' && !message.artifacts?.length && <div className="message-actions">
+      <button type="button" className="message-regenerate" disabled={busy || Boolean(message.request?.imageCount)} title={message.request?.imageCount ? '这条回答用到图片，请重新添加图片后发送' : '按原问题重新生成，替换这条回答'} onClick={() => onRegenerate(message.id)}><RotateCw size={12} />重新生成</button>
+    </div>}
+  </article>)}</div>;
+});
+
 interface Props {
   references: CourseReference[]; referenceQuestionId: number; onRemoveReference: (id: string) => void;
   book: Book; page: number; chapter?: Chapter; selectedText: string; onClearSelection: () => void; onShowTextbook: () => void;
@@ -94,8 +123,6 @@ export default function CopilotPanel(props: Props) {
   const [commandIndex, setCommandIndex] = useState(0);
   // 本轮运行时按回车只暂存内容，用一次提示告诉用户"已经记住了"。
   const [queuedHint, setQueuedHint] = useState(false);
-  // 思考内容按消息折叠，默认收起，需要时展开复盘推理过程。
-  const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
   const input = useRef<HTMLTextAreaElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
@@ -159,13 +186,6 @@ export default function CopilotPanel(props: Props) {
     setShowScrollToBottom(false);
     container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
   }
-  // 输入框随内容增高（单行起步，最高 150px），内容清空后自动收回，避免固定占位挤压回答区。
-  useLayoutEffect(() => {
-    const element = input.current;
-    if (!element) return;
-    element.style.height = 'auto';
-    element.style.height = `${Math.min(element.scrollHeight, 150)}px`;
-  }, [prompt]);
   useEffect(() => {
     const container = conversation.current;
     if (!container) return;
@@ -292,26 +312,7 @@ export default function CopilotPanel(props: Props) {
             <button onClick={() => { setPrompt('/explain 这部分内容的核心思想是什么？请用一个直观的例子解释。'); setScope(current => current === 'none' ? 'page' : current); setSkillsOpen(false); input.current?.focus(); }}>这部分的核心思想是什么？<ArrowUpRight size={15} /></button>
             <button onClick={() => { setPrompt('学习当前内容前，需要先掌握哪些知识？'); setScope(current => current === 'none' ? 'page' : current); setSkillsOpen(false); input.current?.focus(); }}>我需要先掌握哪些知识？<ArrowUpRight size={15} /></button>
           </div>
-        </div> : <div className="messages" aria-live="polite">{messages.map(message => <article key={message.id} className={`message message-${message.role}`}>
-          {message.role === 'assistant' && <div className="message-name"><Sparkles size={14} /> Copilot</div>}
-          {message.references?.length ? <div className="message-references">{message.references.map(reference => <a key={reference.id} href={reference.url} target="_blank" rel="noreferrer"><FileText size={12} />{reference.title}</a>)}</div> : null}
-          {message.thinking ? <div className={`message-thinking${expandedThinking[message.id] ? ' is-open' : ''}`}>
-            <button type="button" className="message-thinking-toggle" aria-expanded={Boolean(expandedThinking[message.id])} onClick={() => setExpandedThinking(current => ({ ...current, [message.id]: !current[message.id] }))}>
-              <ChevronRight size={13} className="message-thinking-arrow" />
-              <Brain size={13} />
-              <span>{message.status === 'running' && !message.content ? '正在思考…' : `思考过程（${message.thinking.length} 字）`}</span>
-            </button>
-            {expandedThinking[message.id] && <div className="message-thinking-body">{message.thinking}</div>}
-          </div> : null}
-          {message.content && <Markdown book={book}>{message.content}</Markdown>}
-          {message.status === 'running' && <TaskProgress message={message} />}
-          {(message.status === 'error' || message.status === 'stopped') && <div className="message-error"><AlertCircle size={15} /><span>{message.progress || '暂时无法完成，请稍后重试。'}</span></div>}
-          {message.artifacts?.map(artifact => <button className="artifact-message" key={artifact.id} onClick={() => props.onArtifact(artifact)}><FileSliders size={18} /><span>{artifact.title}<small>点击在左侧查看</small></span><ArrowUpRight size={16} /></button>)}
-          {message.status === 'done' && !message.content && !message.artifacts?.length && <div className="message-progress"><Check size={14} />已完成</div>}
-          {message.role === 'assistant' && message.status !== 'running' && !message.artifacts?.length && <div className="message-actions">
-            <button type="button" className="message-regenerate" disabled={busy || Boolean(message.request?.imageCount)} title={message.request?.imageCount ? '这条回答用到图片，请重新添加图片后发送' : '按原问题重新生成，替换这条回答'} onClick={() => props.onRegenerate(message.id)}><RotateCw size={12} />重新生成</button>
-          </div>}
-        </article>)}</div>}
+        </div> : <ConversationMessages messages={messages} book={book} busy={busy} onArtifact={props.onArtifact} onRegenerate={props.onRegenerate} />}
       </div>
       {showScrollToBottom && <button className="copilot-scroll-to-bottom" onClick={scrollConversationToBottom} aria-label="回到底部" title="回到底部"><ArrowDown size={15} />回到底部</button>}
     </div>

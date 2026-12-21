@@ -1490,6 +1490,8 @@ textarea {
 .composer textarea {
    display: block;
    width: 100%;
+   /* 由浏览器在排版阶段直接按内容自适应高度，避免每次按键强制同步回流。 */
+   field-sizing: content;
    padding: 0;
    border: 0;
    outline: none;
