@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookMarked, BookOpen, Bookmark, Check, ChevronDown, ChevronRight, ChevronsLeft, FileText, FolderOpen, Network, Waypoints, LibraryBig, LoaderCircle, Menu, PanelLeft, Plus, Presentation, Search, Settings2, Sparkles, Upload, X, CircleHelp, History, AlertCircle } from 'lucide-react';
 import type { Artifact, Book, BtwLaunchContext, Chapter, ConversationInfo, CourseReference, Message, MessageRequest, PageRange, PromptImage, QuizQuestion, ReadingState, Scope, SkillId, SkillInfo, ThinkingLevel } from './lib/types';
-import { getAgentStatus, getSkills, runSkill, skillsFromStatus, type AgentStatus } from './lib/skill-client';
+import { getAgentStatus, getSkills, runSkill, saveAgentConfig, skillsFromStatus, type AgentStatus } from './lib/skill-client';
+import { resolveThinkingLevel } from './lib/model-thinking';
 import { editMindmapNode, getConversation, listConversations, saveBookMetadata, savePageText, uploadBook } from './lib/storage';
 import { useCourseWorkspace } from './lib/useCourseWorkspace';
 import { pageRangeError } from '../shared/page-range.mjs';
@@ -97,6 +98,13 @@ export default function App() {
   const [agentBusy, setBusy] = useState(false);
   const [referencesWorking, setReferencesWorking] = useState(false);
   const busy = agentBusy || referencesWorking;
+  const updateAgentStatus = useCallback((status: AgentStatus) => {
+    setAgentStatus(status);
+    setSkills(skillsFromStatus(status));
+    // 模型切换或设置面板改动后，如果原思考档位不再受支持，就就近换成可用档位。
+    const thinkingLevels = status.models.find(model => model.id === status.config.model)?.thinkingLevels;
+    if (thinkingLevels?.length) setThinkingLevel(current => resolveThinkingLevel(current, thinkingLevels));
+  }, []);
   const [importing, setImporting] = useState(false);
   const [toast, setToast] = useState('');
   const controller = useRef<AbortController | null>(null);
@@ -115,9 +123,9 @@ export default function App() {
   useEffect(() => {
     const abort = new AbortController();
     getSkills(abort.signal).then(setSkills).catch(() => { });
-    getAgentStatus(abort.signal).then(setAgentStatus).catch(() => { });
+    getAgentStatus(abort.signal).then(updateAgentStatus).catch(() => { });
     return () => { abort.abort(); controller.current?.abort(); };
-  }, []);
+  }, [updateAgentStatus]);
   useEffect(() => {
     setSelectedReferences([]); setOpenTabs([]); setActiveTab('textbook'); setContextArtifactId(null); setSelectedText(''); setSelectionPages(null); setPageText(''); setQuery('');
     promptImagesRef.current = []; setPromptImages([]);
@@ -562,7 +570,16 @@ export default function App() {
     finally { setImporting(false); if (fileInput.current) fileInput.current.value = ''; }
   }
 
-  const updateAgentStatus = useCallback((status: AgentStatus) => { setAgentStatus(status); setSkills(skillsFromStatus(status)); }, []);
+  const changeModel = useCallback(async (nextModel: string) => {
+    if (!nextModel || nextModel === agentStatus?.config.model || busy || workspace.switching || moving) return;
+    try {
+      const next = await saveAgentConfig({ model: nextModel });
+      updateAgentStatus(next);
+      setToast(`已切换到 ${next.models.find(model => model.id === next.config.model)?.name || next.config.model}。`);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : '模型切换失败，请稍后重试。');
+    }
+  }, [agentStatus?.config.model, busy, moving, updateAgentStatus, workspace.switching]);
 
   // 主题色挂在 <html> 上，整个应用（包括对话框、portal 弹层）一起生效。
   // 本地先切再加保存：设置走的是串行队列，等往返回来才刷新会让连续切换看起来“没反应”。
@@ -641,7 +658,7 @@ export default function App() {
         </> : <div className="boot-state">{bootError ? <><BookOpen size={36} /><h2>先打开一本教材</h2><p>{bootError}</p><button className="primary-button" onClick={() => fileInput.current?.click()}><Upload size={16} />导入 PDF</button></> : <><LoaderCircle className="spin" size={28} /><p>正在准备你的课程空间…</p></>}</div>}
       </main>
 
-      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); setPaneFocus(current => current === 'copilot' ? null : current); }} onShowReferences={() => { selectReadingTab('references'); setContextArtifactId(null); setMobileView('reader'); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || workspace.switching || moving} running={agentBusy} images={promptImages} onAddImage={addPromptImage} onRemoveImage={removePromptImage} thinkingLevel={thinkingLevel} onThinkingLevel={setThinkingLevel} btw={btw} btwBusy={btwBusy} onBtw={(prompt, context) => void runBtw(prompt, context)} onCloseBtw={() => { btwController.current?.abort(); btwController.current = null; setBtwBusy(false); setBtw(null); }} onSend={(id, prompt, scope, detail, template, range, images) => void sendSkill(id, prompt, scope, detail, template, undefined, range, images, { consumeComposerImages: true })} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onRegenerate={id => void regenerateAnswer(id)} onSettings={() => setShowSettings(true)} copilotFocused={paneFocus === 'copilot'} onToggleCopilotFocus={() => setPaneFocus(current => current === 'copilot' ? null : 'copilot')} />}
+      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); setPaneFocus(current => current === 'copilot' ? null : current); }} onShowReferences={() => { selectReadingTab('references'); setContextArtifactId(null); setMobileView('reader'); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || workspace.switching || moving} running={agentBusy} images={promptImages} onAddImage={addPromptImage} onRemoveImage={removePromptImage} thinkingLevel={thinkingLevel} onThinkingLevel={setThinkingLevel} model={agentStatus?.config.model || ''} models={agentStatus?.models || []} onModelChange={changeModel} btw={btw} btwBusy={btwBusy} onBtw={(prompt, context) => void runBtw(prompt, context)} onCloseBtw={() => { btwController.current?.abort(); btwController.current = null; setBtwBusy(false); setBtw(null); }} onSend={(id, prompt, scope, detail, template, range, images) => void sendSkill(id, prompt, scope, detail, template, undefined, range, images, { consumeComposerImages: true })} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onRegenerate={id => void regenerateAnswer(id)} onSettings={() => setShowSettings(true)} copilotFocused={paneFocus === 'copilot'} onToggleCopilotFocus={() => setPaneFocus(current => current === 'copilot' ? null : 'copilot')} />}
     </div>
 
     <dialog className="settings-dialog" ref={settingsDialog} onCancel={() => setShowSettings(false)} onClick={event => { if (event.target === event.currentTarget) setShowSettings(false); }}>

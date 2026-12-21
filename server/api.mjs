@@ -87,8 +87,8 @@ function checkRequest(request) {
     if (error) throw new HttpError(400, error);
     if (request.page !== request.pageRange.start) throw new HttpError(400, '请求页码应为指定范围的起始页。');
   } else if (request.pageRange !== undefined) throw new HttpError(400, '页码范围只能用于“指定页码”操作。');
-  if (request.thinkingLevel !== undefined && !['off', 'low', 'medium', 'high'].includes(request.thinkingLevel)) {
-    throw new HttpError(400, '思考模式只能选关闭、低、中或高。');
+  if (request.thinkingLevel !== undefined && !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(request.thinkingLevel)) {
+    throw new HttpError(400, '思考强度只能选关闭、极低、低、中、高、超高或最高。');
   }
   if (request.branch !== undefined && typeof request.branch !== 'boolean') {
     throw new HttpError(400, '旁支对话标记无效。');

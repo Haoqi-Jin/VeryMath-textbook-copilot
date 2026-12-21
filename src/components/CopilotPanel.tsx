@@ -1,12 +1,14 @@
-import { memo, useEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, Globe, LibraryBig, LoaderCircle, Maximize2, Minimize2, Network, Plus, Quote, RotateCw, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History, type LucideIcon } from 'lucide-react';
 import type { Artifact, Book, BtwLaunchContext, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, PromptImage, Scope, SkillId, SkillInfo, ThinkingLevel } from '../lib/types';
+import type { AgentModel } from '../lib/skill-client';
 import type { BtwAnswer } from '../App';
 import { createPromptImage, PROMPT_IMAGE_LIMIT, promptImageUrl } from '../lib/image-attachments';
 import Markdown from './Markdown';
 import './slide-template-picker.css';
 import './scope-picker.css';
+import ModelThinkingPicker from './ModelThinkingPicker';
 import TaskProgress from './TaskProgress';
 import { useHeaderSlot, useWideHeader } from '../lib/useHeaderSlot';
 import { pageRangeError } from '../../shared/page-range.mjs';
@@ -95,6 +97,7 @@ interface Props {
   contextArtifact?: Artifact; onClearArtifact: () => void;
   skills: SkillInfo[]; messages: Message[]; busy: boolean; running: boolean; images: PromptImage[]; onAddImage: (image: PromptImage) => void; onRemoveImage: (id: string) => void; onSend: (id: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: KnowledgeGraphDetail, templateId?: string, pageRange?: PageRange, images?: PromptImage[]) => void;
   thinkingLevel: ThinkingLevel; onThinkingLevel: (next: ThinkingLevel) => void;
+  model: string; models: AgentModel[]; onModelChange: (next: string) => Promise<void>;
   // 旁支对话（/btw）：回答只在内存里，不写主线 messages。
   btw?: BtwAnswer | null; btwBusy?: boolean;
   onBtw?: (prompt: string, context: BtwLaunchContext) => void;
@@ -113,6 +116,11 @@ export default function CopilotPanel(props: Props) {
   const [prompt, setPrompt] = useState('');
   const [scope, setScope] = useState<Scope>('none');
   const [scopeOpen, setScopeOpen] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const onModelMenuOpenChange = useCallback((next: boolean) => {
+    setModelMenuOpen(next);
+    if (next) setScopeOpen(false);
+  }, []);
   const [rangeStart, setRangeStart] = useState(String(page));
   const [rangeEnd, setRangeEnd] = useState(String(page));
   const [templateId, setTemplateId] = useState('');
@@ -163,7 +171,7 @@ export default function CopilotPanel(props: Props) {
 
   useEffect(() => {
     if (!props.referenceQuestionId) return;
-    setScope('none'); setSkillsOpen(false); input.current?.focus();
+    setScope('none'); setSkillsOpen(false); setModelMenuOpen(false); input.current?.focus();
   }, [props.referenceQuestionId]);
 
   useEffect(() => { if (selectedText) setScope('selection'); else setScope(current => current === 'selection' ? 'none' : current); }, [selectedText]);
@@ -200,7 +208,7 @@ export default function CopilotPanel(props: Props) {
     observer.observe(container);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => { setPrompt(''); setScope('none'); setRangeStart(String(page)); setRangeEnd(String(page)); setTemplateId(''); setKnowledgeGraphDetail('overview'); setSkillsOpen(false); setReferencesOpen(false); }, [book.id]);
+  useEffect(() => { setPrompt(''); setScope('none'); setRangeStart(String(page)); setRangeEnd(String(page)); setTemplateId(''); setKnowledgeGraphDetail('overview'); setSkillsOpen(false); setReferencesOpen(false); setModelMenuOpen(false); }, [book.id]);
 
   // 本轮任务结束后把焦点交还输入框：用户常在生成过程中先把下一句想好，
   // 结束时直接回车就能发出去，不用再点一次鼠标。
@@ -352,7 +360,7 @@ export default function CopilotPanel(props: Props) {
       {props.references.length > 0 && <div className="composer-references" aria-label="本轮参考的教材与资料">
         <span title={book.title}>教材</span>
         {!textbookTask && <div className="composer-reference-control" ref={referenceMenu}>
-          <button type="button" className="composer-reference-trigger" aria-expanded={referencesOpen} aria-haspopup="true" title="查看并移除本轮使用的资料" onClick={() => setReferencesOpen(open => !open)}>
+          <button type="button" className="composer-reference-trigger" aria-expanded={referencesOpen} aria-haspopup="true" title="查看并移除本轮使用的资料" onClick={() => { setReferencesOpen(open => !open); setModelMenuOpen(false); }}>
             {props.references.length} 份资料<ChevronDown size={11} />
           </button>
           {referencesOpen && <div className="composer-reference-menu" role="group" aria-label="本轮使用的辅助资料">
@@ -396,7 +404,7 @@ export default function CopilotPanel(props: Props) {
             setSkillsOpen(commandQueryFromInput(value) !== null);
             setCommandIndex(0);
           }}
-          onFocus={() => setReferencesOpen(false)}
+          onFocus={() => { setReferencesOpen(false); setModelMenuOpen(false); }}
           onPaste={handlePaste}
           className={busy && prompt.trim() && !btwCommand ? 'is-queued' : undefined}
           placeholder={props.images.length ? '关于这些图片，你想了解什么？' : busy ? '可以先写下一句；输入 /btw 旁支提问，主线任务不中断…' : '关于这本教材，你想了解什么？输入 / 调用工具，默认自由问答'}
@@ -434,7 +442,7 @@ export default function CopilotPanel(props: Props) {
           </div>
           <div className="skill-menu-note" role="note">工具只对本次提问生效，不影响默认的自由问答。</div>
         </div>}
-        <div className="composer-bottom"><div className="composer-options"><label className={`scope-picker thinking-picker${thinkingLevel === 'off' ? '' : ' is-active'}`} title="思考模式让模型先推理再作答，回答更稳但更慢；思考内容可在回答上方展开查看。"><Brain size={12} /><select aria-label="思考模式" value={thinkingLevel} disabled={busy} onChange={event => setThinkingLevel(event.target.value as ThinkingLevel)}><option value="off">不思考</option><option value="low">思考·低</option><option value="medium">思考·中</option><option value="high">思考·高</option></select><ChevronDown size={12} /></label><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => setScopeOpen(!scopeOpen)}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <>{btwSendable && <button className="send-button" onClick={submit} aria-label="发送旁支提问" title="发送旁支提问（Enter），主线任务继续运行"><ArrowUp size={19} /></button>}<button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button></> : <button className="send-button" onClick={submit} disabled={busy || (slashMenuOpen && filteredCommands.length > 0) || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
+        <div className="composer-bottom"><div className="composer-options"><ModelThinkingPicker model={props.model} models={props.models} thinkingLevel={thinkingLevel} open={modelMenuOpen} onOpenChange={onModelMenuOpenChange} onModelChange={props.onModelChange} onThinkingLevel={setThinkingLevel} disabled={busy} /><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => { setScopeOpen(!scopeOpen); setModelMenuOpen(false); }}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <>{btwSendable && <button className="send-button" onClick={submit} aria-label="发送旁支提问" title="发送旁支提问（Enter），主线任务继续运行"><ArrowUp size={19} /></button>}<button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button></> : <button className="send-button" onClick={submit} disabled={busy || (slashMenuOpen && filteredCommands.length > 0) || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
       </div>
     </div>
   </aside>;

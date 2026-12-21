@@ -5,6 +5,8 @@ import { resolve, join, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
 import JSON5 from 'json5';
 import { ModelRuntime, createAgentSession, SessionManager, DefaultResourceLoader, SettingsManager } from '@earendil-works/pi-coding-agent';
+import { clampThinkingLevel } from '@earendil-works/pi-ai';
+import { applyModelCapabilities, modelDescriptor } from './model-capabilities.mjs';
 import { getStorageInfo, saveAgentSettings, resolveCourseFile, getCourseReferences } from './course-store.mjs';
 import { getLatexEnvironment } from './latex-environment.mjs';
 import { getVideoEnvironment } from './video-environment.mjs';
@@ -95,7 +97,7 @@ export async function getPiAgentStatus(refresh = false) {
       if (auth?.type) {
         connected = true;
         const available = await modelRuntime.getAvailable();
-        models = available.filter(m => m.provider === 'custom').map(m => ({ id: m.id, name: m.name || m.id, isDefault: false }));
+        models = available.filter(m => m.provider === 'custom').map(m => modelDescriptor(applyModelCapabilities(m)));
       }
     } else {
       authStatus = await modelRuntime.checkAuth(providerId);
@@ -104,7 +106,7 @@ export async function getPiAgentStatus(refresh = false) {
         const available = await modelRuntime.getAvailable();
         models = available
           .filter(m => m.provider === providerId)
-          .map(m => ({ id: m.id, name: m.name || m.id, isDefault: false }));
+          .map(m => modelDescriptor(applyModelCapabilities(m)));
       }
     }
   } catch {
@@ -302,7 +304,7 @@ export async function listModels(providerId) {
     const available = await modelRuntime.getAvailable();
     return available
       .filter(m => m.provider === providerId)
-      .map(m => ({ id: m.id, name: m.name || m.id, isDefault: false }));
+      .map(m => modelDescriptor(applyModelCapabilities(m)));
   } catch {
     return [];
   }
@@ -433,26 +435,15 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
 
     const configuredModel = modelRuntime.getModel(status.config.provider, status.config.model) || (await modelRuntime.getAvailable()).find(m => m.provider === status.config.provider);
     if (!configuredModel) fail(503, '没有找到可用的模型，请检查 API Key 配置。');
-    const isEcnuModel = status.config.provider === 'custom'
-      && ['ecnu-max', 'ecnu-plus'].includes(status.config.model)
-      && configuredModel.baseUrl.includes('chat.ecnu.edu.cn');
-    const modelOverrides = {};
-    if (request.images?.length && isEcnuModel) {
-      modelOverrides.input = [...new Set([...configuredModel.input, 'image'])];
-    }
-    // ChatECNU 只认 system/user/assistant/tool，而 Pi 对声明了 reasoning 的模型会改用
-    // developer 角色发系统提示；同时关闭 thinking 时必须显式传 'off'，否则默认 medium。
-    const thinkingLevel = ['low', 'medium', 'high'].includes(request.thinkingLevel) ? request.thinkingLevel : 'off';
-    if (isEcnuModel) {
-      modelOverrides.reasoning = thinkingLevel !== 'off';
-      modelOverrides.compat = { ...configuredModel.compat, supportsDeveloperRole: false };
-    }
-    const model = Object.keys(modelOverrides).length ? { ...configuredModel, ...modelOverrides } : configuredModel;
-    if (request.images?.length && !model.input.includes('image')) {
+    // ChatECNU 的思考字段、档位映射和图片输入统一在 model-capabilities.mjs 补齐，
+    // 状态查询、模型列表与实际请求使用同一份能力声明。
+    const model = applyModelCapabilities(configuredModel);
+    const requestedThinkingLevel = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(request.thinkingLevel) ? request.thinkingLevel : 'off';
+    // 界面只提供当前模型支持的档位；旧对话或旧客户端残留的其他档位按 Pi 的规则就近取可用档，
+    // 避免切换模型后历史消息重试直接失败。
+    const thinkingLevel = clampThinkingLevel(model, requestedThinkingLevel);
+    if (request.images?.length && !model.input?.includes('image')) {
       fail(400, '当前模型未声明支持图片输入；请切换到支持视觉输入的模型后重试。');
-    }
-    if (thinkingLevel !== 'off' && !model.reasoning) {
-      fail(400, '当前模型未声明思考能力，请先关闭思考模式或切换到支持思考的模型。');
     }
 
     const skillFiles = context.skills

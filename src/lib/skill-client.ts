@@ -1,4 +1,4 @@
-import type { SkillEvent, SkillInfo, SkillRequest } from './types';
+import type { SkillEvent, SkillInfo, SkillRequest, ThinkingLevel } from './types';
 
 export type AgentProvider = string;
 
@@ -31,6 +31,15 @@ export interface WebToolInfo {
   entry?: string;
 }
 
+// 模型能力：思维档位和图片输入由后端按模型声明计算，前端只展示模型真正支持的选项。
+export interface AgentModel {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  thinkingLevels: ThinkingLevel[];
+  input: ('text' | 'image')[];
+}
+
 export interface AgentStatus {
   connected: boolean;
   phase: 'connected' | 'not-configured' | 'disconnected';
@@ -38,7 +47,7 @@ export interface AgentStatus {
   message: string;
   provider: AgentProvider;
   providers: { id: AgentProvider; name: string }[];
-  models: { id: string; name: string; isDefault: boolean }[];
+  models: AgentModel[];
   config: {
     provider: AgentProvider; model: string; baseUrl: string;
     providerConfigs: Record<string, { baseUrl: string; model: string }>; skillPaths: Record<string, string>
@@ -91,7 +100,7 @@ export const saveAgentConfig = configureProvider;
 // 主动探测 Obsidian 进程（清理缓存后重新跑一次 CLI），返回刷新后的完整状态。
 export const probeObsidian = () => agentAction('obsidian');
 
-export async function listModels(providerId: string): Promise<{ id: string; name: string; isDefault: boolean }[]> {
+export async function listModels(providerId: string): Promise<AgentModel[]> {
   const response = await fetch(`/api/agent/models?provider=${encodeURIComponent(providerId)}`);
   if (!response.ok) throw await responseError(response);
   return response.json();

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Eye, EyeOff, LoaderCircle, RefreshCw, Key, Plus, Plug, NotebookPen } from 'lucide-react';
-import { configureProvider, getAgentStatus, listModels, probeObsidian, saveAgentConfig, type AgentProvider, type AgentStatus } from '../lib/skill-client';
+import { configureProvider, getAgentStatus, listModels, probeObsidian, saveAgentConfig, type AgentModel, type AgentProvider, type AgentStatus } from '../lib/skill-client';
 
 interface Props {
   status: AgentStatus | null;
@@ -20,7 +20,7 @@ export default function AgentConnection({ status, active, busy, onChange }: Prop
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [modelDraft, setModelDraft] = useState('');
-  const [models, setModels] = useState<{ id: string; name: string; isDefault: boolean }[]>([]);
+  const [models, setModels] = useState<AgentModel[]>([]);
   const [showKey, setShowKey] = useState(false);
   const [paths, setPaths] = useState<Record<string, string>>({});
   const [topicDraft, setTopicDraft] = useState('');

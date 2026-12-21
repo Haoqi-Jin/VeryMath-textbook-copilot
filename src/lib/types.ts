@@ -2,7 +2,7 @@ export type SkillId = 'chat' | 'textbook-parse' | 'explain' | 'quiz' | 'mindmap'
 export type Scope = 'page' | 'section' | 'chapter' | 'selection' | 'range' | 'book' | 'none';
 export type KnowledgeGraphDetail = 'overview' | 'detailed';
 // off 才是真正关闭；其余档位会向模型发送 reasoning_effort。
-export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high';
+export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface KnowledgeGraphEvidence {
   page: number;
