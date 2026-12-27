@@ -5,6 +5,7 @@ import { runSkill } from '../lib/skill-client';
 import { listReferences } from '../lib/storage';
 import { takeBtwSeed, type BtwSeed } from '../lib/btw-session';
 import { promptImageUrl } from '../lib/image-attachments';
+import { useMainRunHub, liveLabel, elapsedLabel } from '../lib/main-run';
 import Markdown from './Markdown';
 import '../btw-window.css';
 
@@ -51,6 +52,9 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
   const referenceMenuRef = useRef<HTMLDivElement>(null);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [liveOpen, setLiveOpen] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const { snapshot: mainRun, connected: mainRunConnected } = useMainRunHub(seed?.book.id, seed?.conversationId);
   const busyRef = useRef(false);
   const messagesRef = useRef<BranchMessage[]>([]);
   const controllerRef = useRef<AbortController | null>(null);
@@ -59,6 +63,11 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
   const stickRef = useRef(true);
 
   useEffect(() => { messagesRef.current = messages; }, [messages]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!seed) return;
@@ -143,6 +152,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
     setBusy(true);
     const request: SkillRequest = {
       skillId: seed.skillId,
+      conversationId: seed.conversationId,
       referenceIds,
       ...(seed.skillId === 'slides' && seed.templateId ? { templateId: seed.templateId } : {}),
       book: { id: seed.book.id, title: seed.book.title, filename: seed.book.filename, totalPages: seed.book.totalPages, local: seed.book.local },
@@ -222,6 +232,15 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
   const referenceTitles = referenceOptions.filter(item => referenceIds.includes(item.id)).map(item => item.title).join('、');
   const hasReferenceControls = referenceOptions.length > 0 || referenceIds.length > 0;
   const canAddReferences = referenceLoaded && referenceItems.some(item => !referenceIds.includes(item.id));
+  const liveActive = Boolean(mainRun?.run && ['running', 'pausing', 'paused', 'stopping'].includes(mainRun.run.status));
+  const liveElapsed = mainRun?.run ? elapsedLabel(mainRun.run.startedAt, mainRun.run.endedAt, now) : '';
+  const liveSummary = !seed.conversationId ? '未绑定主线对话'
+    : !mainRun ? '正在连接主线…'
+      : mainRun.otherConversationActive && !liveActive ? '主线正在另一个对话中运行'
+        : mainRun.status === 'running'
+          ? `主线运行中${mainRun.run ? ` · 第 ${mainRun.run.stepCount} 步${mainRun.run.currentTool ? ` · ${mainRun.run.currentTool.label}` : ''}` : ''}`
+          : mainRun.status === 'idle' ? '主线空闲'
+            : `主线${liveLabel(mainRun.status)}`;
 
   return <div className="btw-window">
     <section className="btw-window-context" aria-label="已继承的上下文">
@@ -269,6 +288,60 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
         <summary><Quote size={12} />已带入选中的文字 <span>{seed.selectedText.length} 字</span></summary>
         <pre>{seed.selectedText}</pre>
       </details>}
+    </section>
+
+    <section className={`btw-live-bar is-${mainRun?.status || 'idle'}${liveOpen ? ' is-open' : ''}`} aria-label="主线实况">
+      <button type="button" className="btw-live-toggle" aria-expanded={liveOpen} aria-label="切换主线实况详情" onClick={() => setLiveOpen(open => !open)}>
+        <span className={`btw-live-dot is-${mainRun?.status || 'idle'}`} />
+        <span className="btw-live-label" title={liveSummary}>{liveSummary}</span>
+        {liveElapsed && <span className="btw-live-time">{liveElapsed}</span>}
+        {liveOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+      </button>
+      {liveOpen && <div className="btw-live-drawer">
+        {!mainRun ? <p className="btw-live-empty">{mainRunConnected ? '正在读取主线实况…' : '正在连接主线实况…'}</p> : <>
+          {mainRun.otherConversationActive && <p className="btw-live-warning">主线当前正在另一个对话中运行；这个小窗绑定的是原来的对话。</p>}
+          {mainRun.run && <>
+            <div className="btw-live-meta">
+              <span>操作：{mainRun.run.skillId}</span>
+              <span>步骤 {mainRun.run.stepCount}</span>
+              <span>工具 {mainRun.run.toolCount}</span>
+            </div>
+            {mainRun.run.contextSummary && <p className="btw-live-context">{mainRun.run.contextSummary}</p>}
+            {mainRun.run.progress && <p className="btw-live-progress" title={mainRun.run.progress}>{mainRun.run.progress}</p>}
+            {mainRun.run.error && <p className="btw-live-error" role="alert">{mainRun.run.error}</p>}
+            <div className="btw-live-section-title">步骤</div>
+            {mainRun.run.steps.length ? <div className="btw-live-steps">
+              {mainRun.run.steps.slice(-6).map(step => <div className="btw-live-step" key={step.index}>
+                <span className={`btw-live-step-dot is-${step.status}`} />
+                <div className="btw-live-step-body">
+                  <div className="btw-live-step-head">
+                    <strong>第 {step.index} 步</strong>
+                    <small>{step.status === 'running' ? '进行中' : elapsedLabel(step.startedAt, step.endedAt, now)}</small>
+                  </div>
+                  {step.tools.map(tool => <div className="btw-live-tool" key={tool.id}>
+                    <span>{tool.label}</span>
+                    <small>{tool.status === 'running' ? '执行中' : elapsedLabel(tool.startedAt, tool.endedAt, now)}</small>
+                  </div>)}
+                </div>
+              </div>)}
+            </div> : <p className="btw-live-empty">还没有可见步骤。</p>}
+            {mainRun.run.reply && <details className="btw-live-reply">
+              <summary>最新回答 <span>{mainRun.run.reply.length} 字</span></summary>
+              <p>{mainRun.run.reply}</p>
+            </details>}
+          </>}
+          {!mainRun.run && <p className="btw-live-empty">主线当前空闲，还没有本进程内的运行记录。</p>}
+          {mainRun.queue.length > 0 && <>
+            <div className="btw-live-section-title">待发队列 {mainRun.queue.length} 条</div>
+            <div className="btw-live-queue">
+              {mainRun.queue.map((item, index) => <div className="btw-live-queue-item" key={item.id}>
+                <span className={`btw-live-source is-${item.source}`}>{item.source === 'btw' ? '旁支' : '我'}</span>
+                <span className="btw-live-queue-prompt" title={item.contextSummary}>{index + 1}. {item.prompt}</span>
+              </div>)}
+            </div>
+          </>}
+        </>}
+      </div>}
     </section>
 
     <main className="btw-window-messages" ref={scrollRef} onScroll={onScroll}>

@@ -1,0 +1,582 @@
+// 主线运行实况与待发队列，仅在当前进程内保存。
+//
+// 主线仍然由主窗口发起 /api/agent/run 并持有 HTTP 流、对话记录与文件写入；
+// 这个 Hub 只负责：
+//   - 给旁支提供主线的实时快照（步骤、工具、最近回答、队列）；
+//   - 让旁支/主窗口请求暂停、继续和停止当前主线；
+//   - 保存下一次由主窗口认领的待发消息。
+// 刷新或退出后队列不保留，这是 V1 的明确边界。
+import { randomUUID } from 'node:crypto';
+
+const MAX_STEPS = 12;
+const MAX_QUEUE_ITEMS = 20;
+const MAX_QUEUE_PROMPT = 20000;
+const MAX_ACTIVITIES = 20;
+const MAX_REPLY = 6000;
+const MAX_HISTORY = 8;
+
+const SCOPE_LABELS = {
+  page: '当前页', section: '当前节', chapter: '当前章', selection: '选中文字',
+  range: '指定页码', book: '整本教材', none: '无范围',
+};
+
+const TOOL_LABELS = {
+  web_search: '联网搜索', fetch_page: '读取网页', github_repo: '查询 GitHub',
+  read_textbook_pages: '读取教材', search_textbook_pages: '检索教材',
+  list_artifacts: '查看学习资料', list_outputs: '查看产物', read_file: '读取文件',
+  write_file: '写入文件', read: '读取文件', write: '写入文件', edit: '编辑文件',
+  rename_artifact: '重命名资料', delete_artifact: '删除资料', render_lecture_video: '渲染讲解视频',
+  obsidian_note: '读写 Obsidian', powershell: '执行命令', bash: '执行命令',
+};
+
+function hubError(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
+function clip(value, max) {
+  const text = String(value ?? '');
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function tailClip(value, max) {
+  const text = String(value ?? '');
+  return text.length > max ? `…${text.slice(-max)}` : text;
+}
+
+export function scopeLabel(scope) {
+  return SCOPE_LABELS[scope] || scope || '未指定';
+}
+
+export function toolLabel(name) {
+  return TOOL_LABELS[name] || name || '工具';
+}
+
+export function describeContext(request) {
+  if (!request) return '';
+  const parts = [`操作：${request.skillId || 'chat'}`];
+  const range = request.scope === 'range' && request.pageRange
+    ? `PDF 第 ${request.pageRange.start}–${request.pageRange.end} 页` : '';
+  if (request.scope === 'none') parts.push('范围：无范围');
+  else parts.push(`范围：${scopeLabel(request.scope)}${range ? `（${range}）` : request.page ? `（PDF 第 ${request.page} 页）` : ''}`);
+  if (request.referenceIds?.length) parts.push(`辅助资料 ${request.referenceIds.length} 份`);
+  if (request.artifact?.title) parts.push(`当前资料《${clip(request.artifact.title, 40)}》`);
+  if (request.images?.length) parts.push(`附图 ${request.images.length} 张`);
+  return parts.join('；');
+}
+
+function queueContextSummary(request) {
+  return describeContext(request);
+}
+
+function cleanHistory(history) {
+  if (!Array.isArray(history)) return [];
+  return history
+    .filter((item) => item && ['user', 'assistant'].includes(item.role) && typeof item.content === 'string')
+    .slice(-MAX_HISTORY)
+    .map((item) => ({ role: item.role, content: clip(item.content, 1600) }));
+}
+
+function publicActivity(item) {
+  return { id: item.id, actor: item.actor, action: item.action, text: item.text, at: item.at };
+}
+
+function publicStep(step) {
+  return {
+    index: step.index,
+    status: step.status,
+    startedAt: step.startedAt,
+    endedAt: step.endedAt || null,
+    tools: step.tools.map((tool) => ({
+      id: tool.id, name: tool.name, label: tool.label, status: tool.status,
+      startedAt: tool.startedAt, endedAt: tool.endedAt || null,
+    })),
+  };
+}
+
+function publicQueueItem(item) {
+  return {
+    id: item.id, source: item.source, prompt: clip(item.prompt, 600),
+    createdAt: item.createdAt, updatedAt: item.updatedAt || item.createdAt,
+    contextSummary: item.contextSummary || queueContextSummary(item.request),
+    skillId: item.request?.skillId || 'chat',
+    edited: Boolean(item.edited),
+  };
+}
+
+function publicRun(run) {
+  if (!run) return null;
+  return {
+    id: run.id,
+    skillId: run.skillId,
+    promptPreview: run.promptPreview,
+    status: run.status,
+    startedAt: run.startedAt,
+    endedAt: run.endedAt || null,
+    stepCount: run.stepCount,
+    toolCount: run.toolCount,
+    currentTool: run.currentTool ? { name: run.currentTool.name, label: run.currentTool.label, startedAt: run.currentTool.startedAt } : null,
+    currentStepIndex: run.currentStep?.index || null,
+    progress: run.progress || '',
+    reply: clip(run.reply, 1200),
+    error: run.error || '',
+    contextSummary: run.contextSummary || '',
+    steps: run.steps.map(publicStep),
+    artifacts: run.artifacts.slice(-6),
+  };
+}
+
+export class MainRunHub {
+  constructor() {
+    this.states = new Map();
+    this.active = new Map();
+  }
+
+  keyFor(courseId, conversationId) {
+    if (typeof courseId !== 'string' || !courseId.trim() || typeof conversationId !== 'string' || !conversationId.trim()) {
+      throw hubError(400, '缺少教材或对话标识。');
+    }
+    return `${courseId}::${conversationId}`;
+  }
+
+  stateFor(courseId, conversationId) {
+    const key = this.keyFor(courseId, conversationId);
+    let state = this.states.get(key);
+    if (!state) {
+      state = {
+        key, courseId, conversationId,
+        run: null, queue: [], activities: [], sequence: 0,
+        subscribers: new Set(), replyTimer: null, updatedAt: Date.now(),
+      };
+      this.states.set(key, state);
+    }
+    return state;
+  }
+
+  touch(state, { immediate = false } = {}) {
+    state.sequence += 1;
+    state.updatedAt = Date.now();
+    if (!state.subscribers.size) return;
+    if (!immediate && state.replyTimer) return;
+    const send = () => {
+      state.replyTimer = null;
+      let snapshot;
+      try { snapshot = this.snapshot(state.courseId, state.conversationId); }
+      catch { return; }
+      for (const listener of [...state.subscribers]) {
+        try { listener(snapshot); } catch { /* 单个连接断开不应影响其他订阅者 */ }
+      }
+    };
+    if (immediate) {
+      if (state.replyTimer) clearTimeout(state.replyTimer);
+      state.replyTimer = null;
+      send();
+    } else {
+      state.replyTimer = setTimeout(send, 250);
+      state.replyTimer.unref?.();
+    }
+  }
+
+  subscribe(courseId, conversationId, listener) {
+    const state = this.stateFor(courseId, conversationId);
+    state.subscribers.add(listener);
+    return () => {
+      state.subscribers.delete(listener);
+      if (!state.subscribers.size && state.replyTimer) {
+        clearTimeout(state.replyTimer);
+        state.replyTimer = null;
+      }
+    };
+  }
+
+  recordActivity(state, { actor, action, text }) {
+    state.activities.push({
+      id: randomUUID(), actor: actor === 'btw' ? 'btw' : actor === 'main' ? 'main' : 'user',
+      action, text, at: Date.now(),
+    });
+    if (state.activities.length > MAX_ACTIVITIES) state.activities.splice(0, state.activities.length - MAX_ACTIVITIES);
+  }
+
+  snapshot(courseId, conversationId) {
+    const state = this.stateFor(courseId, conversationId);
+    const run = state.run;
+    const activeElsewhere = [...this.active.values()].some((entry) => entry.key !== state.key);
+    return {
+      version: 1,
+      courseId: state.courseId,
+      conversationId: state.conversationId,
+      status: run?.status || 'idle',
+      run: publicRun(run),
+      queue: state.queue.map(publicQueueItem),
+      activities: state.activities.slice(-8).map(publicActivity),
+      otherConversationActive: activeElsewhere,
+      sequence: state.sequence,
+      updatedAt: state.updatedAt,
+      serverTime: Date.now(),
+    };
+  }
+
+  // 给旁支模型更完整的只读快照（含主线最近对话与队列上下文），不通过 SSE 发送。
+  agentSnapshot(courseId, conversationId) {
+    const state = this.stateFor(courseId, conversationId);
+    const run = state.run;
+    const activeElsewhere = [...this.active.values()].some((entry) => entry.key !== state.key);
+    return {
+      status: run?.status || 'idle',
+      active: Boolean(run && ['running', 'pausing', 'paused', 'stopping'].includes(run.status)),
+      otherConversationActive: activeElsewhere,
+      run: run ? {
+        id: run.id,
+        skillId: run.skillId,
+        status: run.status,
+        prompt: run.prompt,
+        promptPreview: run.promptPreview,
+        contextSummary: run.contextSummary,
+        startedAt: run.startedAt,
+        endedAt: run.endedAt || null,
+        progress: run.progress || '',
+        currentTool: run.currentTool ? { name: run.currentTool.name, label: run.currentTool.label } : null,
+        stepCount: run.stepCount,
+        toolCount: run.toolCount,
+        reply: tailClip(run.reply, 4000),
+        error: run.error || '',
+        history: run.history || [],
+        steps: run.steps.map(publicStep),
+        artifacts: run.artifacts.slice(-8),
+      } : null,
+      queue: state.queue.map((item) => ({
+        ...publicQueueItem(item), source: item.source, edited: Boolean(item.edited),
+      })),
+      activities: state.activities.slice(-8).map(publicActivity),
+      updatedAt: state.updatedAt,
+    };
+  }
+
+  beginRun({ courseId, conversationId, runId = randomUUID(), request, controller }) {
+    const state = this.stateFor(courseId, conversationId);
+    if (this.active.size > 0) throw hubError(409, 'Agent 正在处理另一个操作。');
+    if (state.run && ['running', 'pausing', 'paused', 'stopping'].includes(state.run.status)) {
+      throw hubError(409, 'Agent 正在处理另一个操作。');
+    }
+    const run = {
+      id: runId,
+      courseId, conversationId,
+      skillId: request.skillId,
+      prompt: request.prompt,
+      promptPreview: clip(request.prompt, 180),
+      contextSummary: describeContext(request),
+      history: cleanHistory(request.history),
+      request,
+      controller,
+      startedAt: Date.now(),
+      endedAt: null,
+      status: 'running',
+      steps: [], currentStep: null,
+      stepCount: 0, toolCount: 0,
+      currentTool: null,
+      progress: '正在准备课程资料…',
+      reply: '',
+      error: '',
+      artifacts: [],
+      pauseRequested: false,
+      pauseWaiters: [],
+    };
+    state.run = run;
+    this.active.set(runId, { key: state.key, state, run });
+    state.replyTimer = null;
+    this.touch(state, { immediate: true });
+    return run;
+  }
+
+  finishRun(runId, { status = 'completed', error = '' } = {}) {
+    const entry = this.active.get(runId);
+    if (!entry) return false;
+    const { state, run } = entry;
+    run.status = ['completed', 'stopped', 'error'].includes(status) ? status : 'completed';
+    run.endedAt = Date.now();
+    run.error = clip(error, 600);
+    run.pauseRequested = false;
+    run.currentTool = null;
+    for (const done of run.pauseWaiters.splice(0)) done();
+    if (state.run?.id === runId && run.steps.length) {
+      for (const step of run.steps) if (step.status === 'running') step.status = 'completed', step.endedAt = run.endedAt;
+    }
+    this.active.delete(runId);
+    this.touch(state, { immediate: true });
+    return true;
+  }
+
+  // 暂停请求先把状态标为 pausing；等 Agent 到下一轮助手边界时由 waitIfPaused 真正停住。
+  requestPause(courseId, conversationId, actor = 'user') {
+    const state = this.stateFor(courseId, conversationId);
+    const run = this.activeRunFor(state);
+    if (!run) throw hubError(409, '主线当前没有运行中的任务。');
+    if (run.status === 'paused') return { status: 'paused', run };
+    if (run.status === 'stopping') throw hubError(409, '主线正在停止。');
+    if (!run.pauseRequested) {
+      run.pauseRequested = true;
+      run.status = 'pausing';
+      run.progress = '将在下一步开始前暂停…';
+      this.recordActivity(state, {
+        actor, action: 'pause',
+        text: actor === 'btw' ? '旁支请求暂停主线；当前步骤结束后生效。' : '暂停主线；当前步骤结束后生效。',
+      });
+      this.touch(state, { immediate: true });
+    }
+    return { status: 'pausing', run };
+  }
+
+  activeRunFor(state) {
+    const entry = this.active.get(state.run?.id);
+    return entry && entry.state === state ? state.run : null;
+  }
+
+  async waitIfPaused(runId, signal) {
+    const entry = this.active.get(runId);
+    if (!entry) return;
+    const { state, run } = entry;
+    if (!run.pauseRequested) return;
+    if (run.status !== 'paused') {
+      run.status = 'paused';
+      run.progress = '主线已暂停；等待用户在主线或旁支继续。';
+      this.recordActivity(state, { actor: 'main', action: 'paused', text: '主线已在下一步前暂停。' });
+      this.touch(state, { immediate: true });
+    }
+    await new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener('abort', done);
+        resolve();
+      };
+      run.pauseWaiters.push(done);
+      signal?.addEventListener('abort', done, { once: true });
+      if (signal?.aborted) done();
+    });
+  }
+
+  resume(courseId, conversationId, actor = 'user') {
+    const state = this.stateFor(courseId, conversationId);
+    const run = this.activeRunFor(state);
+    if (!run) throw hubError(409, '主线当前没有运行中的任务。');
+    if (!run.pauseRequested && run.status !== 'paused' && run.status !== 'pausing') {
+      throw hubError(409, '主线没有暂停。');
+    }
+    run.pauseRequested = false;
+    run.status = 'running';
+    run.progress = '已继续执行…';
+    for (const done of run.pauseWaiters.splice(0)) done();
+    this.recordActivity(state, {
+      actor, action: 'resume', text: actor === 'btw' ? '旁支让主线继续执行。' : '主线继续执行。',
+    });
+    this.touch(state, { immediate: true });
+    return { status: 'running', run };
+  }
+
+  stop(courseId, conversationId, actor = 'user') {
+    const state = this.stateFor(courseId, conversationId);
+    const run = this.activeRunFor(state);
+    if (!run) throw hubError(409, '主线当前没有运行中的任务。');
+    if (run.status === 'stopping') return { status: 'stopping', run };
+    run.pauseRequested = false;
+    run.status = 'stopping';
+    run.progress = '正在停止主线…';
+    for (const done of run.pauseWaiters.splice(0)) done();
+    this.recordActivity(state, {
+      actor, action: 'stop', text: actor === 'btw' ? '旁支要求立即停止主线；当前步骤不会继续等待。' : '立即停止主线。',
+    });
+    this.touch(state, { immediate: true });
+    run.controller?.abort();
+    return { status: 'stopping', run };
+  }
+
+  addQueueItem({ courseId, conversationId, item, actor = 'user' }) {
+    const state = this.stateFor(courseId, conversationId);
+    if (state.queue.length >= MAX_QUEUE_ITEMS) throw hubError(409, `主线队列最多保留 ${MAX_QUEUE_ITEMS} 条消息。`);
+    const prompt = String(item?.prompt || '').trim();
+    if (!prompt) throw hubError(400, '待发消息不能为空。');
+    if (prompt.length > MAX_QUEUE_PROMPT) throw hubError(400, '待发消息太长，请缩短后再排入。');
+    if (!item?.request || typeof item.request !== 'object') throw hubError(400, '待发消息缺少上下文。');
+    const request = { ...item.request, prompt };
+    const source = actor === 'btw' ? 'btw' : 'user';
+    const entry = {
+      id: randomUUID(), source, prompt, request,
+      createdAt: Date.now(), updatedAt: null, edited: false,
+      contextSummary: queueContextSummary(request),
+    };
+    state.queue.push(entry);
+    this.recordActivity(state, {
+      actor, action: 'queue.add',
+      text: `${actor === 'btw' ? '旁支' : '主窗口'}排入一条消息：“${clip(prompt, 60)}”`,
+    });
+    this.touch(state, { immediate: true });
+    return entry;
+  }
+
+  getQueueRequestTemplate(courseId, conversationId) {
+    const state = this.stateFor(courseId, conversationId);
+    const run = this.activeRunFor(state);
+    if (!run) throw hubError(409, '主线当前没有运行中的任务；旁支只在主线运行时替它排队。');
+    const { prompt: _prompt, history: _history, images: _images, branch: _branch, ...rest } = run.request;
+    return { ...rest, history: [], images: undefined, prompt: '' };
+  }
+
+  updateQueueItem({ courseId, conversationId, id, prompt, actor = 'user' }) {
+    const state = this.stateFor(courseId, conversationId);
+    const item = state.queue.find((entry) => entry.id === id);
+    if (!item) throw hubError(404, '没有找到这条待发消息，它可能已经被发送或删除。');
+    if (actor === 'btw' && item.source !== 'btw') throw hubError(403, '旁支只能修改自己排入的消息，不能改动用户的队列内容。');
+    const nextPrompt = String(prompt || '').trim();
+    if (!nextPrompt) throw hubError(400, '待发消息不能为空。');
+    if (nextPrompt.length > MAX_QUEUE_PROMPT) throw hubError(400, '待发消息太长，请缩短后再排入。');
+    item.prompt = nextPrompt;
+    item.request = { ...item.request, prompt: nextPrompt };
+    item.updatedAt = Date.now();
+    item.edited = true;
+    this.recordActivity(state, {
+      actor, action: 'queue.edit',
+      text: `${actor === 'btw' ? '旁支' : '主窗口'}修改了${item.source === 'btw' ? '旁支' : '用户'}排入的消息：“${clip(nextPrompt, 60)}”`,
+    });
+    this.touch(state, { immediate: true });
+    return item;
+  }
+
+  removeQueueItem({ courseId, conversationId, id, actor = 'user' }) {
+    const state = this.stateFor(courseId, conversationId);
+    const index = state.queue.findIndex((entry) => entry.id === id);
+    if (index < 0) throw hubError(404, '没有找到这条待发消息，它可能已经被发送或删除。');
+    const item = state.queue[index];
+    if (actor === 'btw' && item.source !== 'btw') throw hubError(403, '旁支只能撤回自己排入的消息，不能删除用户排的队列内容。');
+    state.queue.splice(index, 1);
+    this.recordActivity(state, {
+      actor, action: 'queue.remove',
+      text: `${actor === 'btw' ? '旁支' : '主窗口'}撤下了${item.source === 'btw' ? '旁支' : '用户'}排入的消息：“${clip(item.prompt, 60)}”`,
+    });
+    this.touch(state, { immediate: true });
+    return item;
+  }
+
+  moveQueueItem({ courseId, conversationId, id, toIndex, actor = 'user' }) {
+    const state = this.stateFor(courseId, conversationId);
+    const fromIndex = state.queue.findIndex((entry) => entry.id === id);
+    if (fromIndex < 0) throw hubError(404, '没有找到这条待发消息，它可能已经被发送或删除。');
+    let target = Number.isInteger(toIndex) ? toIndex : fromIndex;
+    if (target < 0) target = 0;
+    if (target >= state.queue.length) target = state.queue.length - 1;
+    if (target === fromIndex) return state.queue[fromIndex];
+    const [item] = state.queue.splice(fromIndex, 1);
+    state.queue.splice(target, 0, item);
+    this.recordActivity(state, {
+      actor, action: 'queue.move',
+      text: `${actor === 'btw' ? '旁支' : '主窗口'}调整了队列顺序：把“${clip(item.prompt, 40)}”移到第 ${target + 1} 位`,
+    });
+    this.touch(state, { immediate: true });
+    return item;
+  }
+
+  claimNextQueueItem({ courseId, conversationId }) {
+    const state = this.stateFor(courseId, conversationId);
+    if (this.activeRunFor(state)) throw hubError(409, '主线仍在运行，不能开始下一条队列消息。');
+    const item = state.queue.shift();
+    if (!item) return null;
+    this.recordActivity(state, {
+      actor: 'main', action: 'queue.claim',
+      text: `主窗口开始处理${item.source === 'btw' ? '旁支' : '用户'}排入的消息：“${clip(item.prompt, 60)}”`,
+    });
+    this.touch(state, { immediate: true });
+    return item;
+  }
+
+  noteProgress(runId, message) {
+    const entry = this.active.get(runId);
+    if (!entry) return;
+    entry.run.progress = clip(message, 300);
+    this.touch(entry.state);
+  }
+
+  appendReply(runId, delta) {
+    const entry = this.active.get(runId);
+    if (!entry) return;
+    const run = entry.run;
+    run.reply = tailClip(run.reply + String(delta || ''), MAX_REPLY);
+    run.progress = '';
+    this.touch(entry.state);
+  }
+
+  addArtifact(runId, artifact) {
+    const entry = this.active.get(runId);
+    if (!entry) return;
+    entry.run.artifacts.push({
+      id: artifact.id, title: clip(artifact.title, 80), kind: artifact.kind,
+      url: artifact.url || '',
+    });
+    this.touch(entry.state, { immediate: true });
+  }
+
+  noteTurnStart(runId) {
+    const entry = this.active.get(runId);
+    if (!entry) return;
+    const run = entry.run;
+    if (run.currentStep && run.currentStep.status === 'running') {
+      run.currentStep.status = 'completed';
+      run.currentStep.endedAt = Date.now();
+    }
+    run.currentTool = null;
+    const step = {
+      index: ++run.stepCount,
+      status: 'running',
+      startedAt: Date.now(),
+      endedAt: null,
+      tools: [],
+    };
+    run.steps.push(step);
+    if (run.steps.length > MAX_STEPS) run.steps.splice(0, run.steps.length - MAX_STEPS);
+    run.currentStep = step;
+    this.touch(entry.state, { immediate: true });
+  }
+
+  noteTurnEnd(runId) {
+    const entry = this.active.get(runId);
+    if (!entry) return;
+    const run = entry.run;
+    if (run.currentStep) {
+      run.currentStep.status = 'completed';
+      run.currentStep.endedAt = Date.now();
+      run.currentStep = null;
+    }
+    run.currentTool = null;
+    this.touch(entry.state, { immediate: true });
+  }
+
+  noteToolStart(runId, { toolCallId, toolName }) {
+    const entry = this.active.get(runId);
+    if (!entry) return;
+    const run = entry.run;
+    const tool = {
+      id: toolCallId || randomUUID(), name: toolName || 'tool',
+      label: toolLabel(toolName), status: 'running',
+      startedAt: Date.now(), endedAt: null,
+    };
+    run.toolCount += 1;
+    run.currentTool = tool;
+    if (run.currentStep) run.currentStep.tools.push(tool);
+    this.touch(entry.state, { immediate: true });
+  }
+
+  noteToolEnd(runId, { toolCallId }) {
+    const entry = this.active.get(runId);
+    if (!entry) return;
+    const run = entry.run;
+    for (const step of run.steps) {
+      const tool = step.tools.find((item) => item.id === toolCallId);
+      if (tool) {
+        tool.status = 'completed';
+        tool.endedAt = Date.now();
+      }
+    }
+    if (run.currentTool?.id === toolCallId) run.currentTool = null;
+    this.touch(entry.state, { immediate: true });
+  }
+}
+
+export const mainRunHub = new MainRunHub();

@@ -12,6 +12,9 @@ import { getLatexEnvironment } from './latex-environment.mjs';
 import { getVideoEnvironment } from './video-environment.mjs';
 import { slideTemplates, slideTemplateDirectory, selectSlideTemplate } from './slide-templates.mjs';
 import { createPiTools } from './pi-tools.mjs';
+import { createBtwTools, BTW_READ_TOOL_NAMES } from './btw-tools.mjs';
+import { readAndFormatMainContext } from './btw-context.mjs';
+import { mainRunHub } from './main-run-hub.mjs';
 import { createWebTools, probeWebTools } from './web-tools.mjs';
 import { createGithubTools } from './github-tools.mjs';
 import { inspectTopicPack, inspectTopicPacks, topicPackInstructions, topicPackLimits } from './topic-packs.mjs';
@@ -321,7 +324,9 @@ export function getSkillAvailability(status) {
 }
 
 export async function* runPiAgent(request, context) {
-  if (!request.branch && activeMainRuns > 0) fail(409, 'Agent 正在处理另一个操作。');
+  // 旁支走独立的监督者角色：只读主线实况与教材/资料，不写入课程文件。
+  if (request.branch) { yield* runBtwAgent(request, context); return; }
+  if (activeMainRuns > 0) fail(409, 'Agent 正在处理另一个操作。');
   activeRuns += 1;
   if (!request.branch) activeMainRuns += 1;
   try {
@@ -473,6 +478,19 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
       settingsManager: SettingsManager.inMemory({ compaction: { enabled: false } }),
     });
 
+    // 暂停闸门放在 SDK 自带的下一轮刷新包装之外：只在下一轮助手开始前等待，
+    // 不会打断当前模型请求或正在执行的工具；停止仍然是立即 abort。
+    if (context.runId) {
+      const originalPrepare = session.agent.prepareNextTurnWithContext;
+      if (typeof originalPrepare === 'function') {
+        const boundPrepare = originalPrepare.bind(session.agent);
+        session.agent.prepareNextTurnWithContext = async (turnContext, signal) => {
+          await mainRunHub.waitIfPaused(context.runId, context.signal || signal);
+          return boundPrepare(turnContext, signal);
+        };
+      }
+    }
+
     // 事件队列：subscriber 推送事件，generator 消费并 yield，实现真正的流式输出
     const eventQueue = [];
     let resolveEvent = null;
@@ -482,6 +500,12 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
 
     const unsubscribe = session.subscribe((event) => {
       console.error(`[pi-agent] event: ${event.type}` + (event.assistantMessageEvent ? `.${event.assistantMessageEvent.type}` : ''));
+      if (context.runId) {
+        if (event.type === 'turn_start') mainRunHub.noteTurnStart(context.runId);
+        else if (event.type === 'turn_end') mainRunHub.noteTurnEnd(context.runId);
+        else if (event.type === 'tool_execution_start') mainRunHub.noteToolStart(context.runId, event);
+        else if (event.type === 'tool_execution_end') mainRunHub.noteToolEnd(context.runId, event);
+      }
       if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') {
         hasText = true;
         eventQueue.push({ type: 'text', content: event.assistantMessageEvent.delta });
@@ -561,6 +585,166 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
   } finally {
     activeRuns = Math.max(0, activeRuns - 1);
     if (!request.branch) activeMainRuns = Math.max(0, activeMainRuns - 1);
+  }
+}
+
+// 旁支监督者：不获得主线的写文件、命令执行和联网工具，只能读取可见实况与教材/资料。
+async function* runBtwAgent(request, context) {
+  activeRuns += 1;
+  try {
+    const status = await getPiAgentStatus(true);
+    if (!status.connected) fail(503, status.message);
+    const configuredModel = modelRuntime.getModel(status.config.provider, status.config.model)
+      || (await modelRuntime.getAvailable()).find(m => m.provider === status.config.provider);
+    if (!configuredModel) fail(503, '没有找到可用的模型，请检查 API Key 配置。');
+    const model = applyModelCapabilities(configuredModel);
+    const requestedThinkingLevel = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(request.thinkingLevel)
+      ? request.thinkingLevel : 'off';
+    const thinkingLevel = clampThinkingLevel(model, requestedThinkingLevel);
+    if (request.images?.length && !model.input?.includes('image')) {
+      fail(400, '当前模型未声明支持图片输入；请切换到支持视觉输入的模型后重试。');
+    }
+
+    const supervisorPrompt = await readFile(new URL('./prompts/btw-supervisor.md', import.meta.url), 'utf8');
+    const mainContext = await readAndFormatMainContext(request.book.id, request.conversationId || '');
+
+    let referenceNotes = '无';
+    if (request.referenceIds?.length) {
+      try {
+        const references = await getCourseReferences(request.book.id, request.referenceIds);
+        referenceNotes = references.map((item) => `${item.title}（id ${item.id}）`).join('、');
+      } catch {
+        referenceNotes = '所选资料已变化，暂时无法列出。';
+      }
+    }
+
+    const userMessage = `旁支用户的问题：${request.prompt}
+
+旁支当前继承的主线上下文：
+${JSON.stringify({
+  book: request.book?.title || '',
+  scope: request.scope,
+  page: request.page,
+  pageRange: request.pageRange,
+  chapter: request.chapter?.title,
+  referenceIds: request.referenceIds || [],
+  referenceTitles: referenceNotes,
+  artifact: request.artifact ? { title: request.artifact.title, kind: request.artifact.kind } : null,
+  selectedText: request.selectedText,
+  pageText: request.pageText,
+  images: request.images?.length || 0,
+})}
+
+旁支自己的对话历史（只用于继续本窗口的对话，不会回流主线）：
+${JSON.stringify(request.history || [])}
+
+主线实况（读取自主窗口的可见状态，可能随主线继续运行而变化；需要更新时使用 main_status 工具）：
+${mainContext}
+
+请直接回答旁支用户的问题。需要更新主线状态或执行已获得授权的队列/控制动作时，按工具说明调用工具。不要声称完成了尚未通过工具完成的操作。`;
+
+    const piTools = createPiTools({
+      courseId: request.book.id,
+      textbookPath: context.textbookPath,
+      textbookDir: context.textbookDir,
+      outputsDir: context.outputsDir,
+      courseDir: context.courseDir,
+    });
+    const readTools = piTools.filter((tool) => BTW_READ_TOOL_NAMES.includes(tool.name));
+    const btwTools = createBtwTools({
+      courseId: request.book.id,
+      conversationId: request.conversationId || '',
+      referenceIds: request.referenceIds || [],
+    });
+    const tools = [...readTools, ...btwTools];
+
+    const loader = new DefaultResourceLoader({
+      cwd: context.courseDir,
+      agentDir: agentDir,
+      systemPromptOverride: () => supervisorPrompt,
+      // 旁支不加载主线 Skill；否则课程制作流程会出现在旁支上下文中。
+      skillsOverride: (current) => ({ skills: [], diagnostics: current.diagnostics }),
+    });
+    await loader.reload();
+
+    const { session } = await createAgentSession({
+      cwd: context.courseDir,
+      agentDir: agentDir,
+      model,
+      modelRuntime,
+      thinkingLevel,
+      tools: tools.map((tool) => tool.name),
+      customTools: tools,
+      resourceLoader: loader,
+      sessionManager: SessionManager.inMemory(),
+      settingsManager: SettingsManager.inMemory({ compaction: { enabled: false } }),
+    });
+
+    yield { type: 'progress', message: '正在读取主线实况与旁支上下文…' };
+
+    const eventQueue = [];
+    let resolveEvent = null;
+    let promptDone = false;
+    let promptError = null;
+    let hasText = false;
+
+    const unsubscribe = session.subscribe((event) => {
+      if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') {
+        hasText = true;
+        eventQueue.push({ type: 'text', content: event.assistantMessageEvent.delta });
+      } else if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'thinking_delta') {
+        eventQueue.push({ type: 'thinking', content: event.assistantMessageEvent.delta });
+      } else if (event.type === 'message_end' && !hasText && event.message?.role === 'assistant') {
+        const text = event.message.content?.filter(c => c.type === 'text').map(c => c.text).join('') || '';
+        if (text) { hasText = true; eventQueue.push({ type: 'text', content: text }); }
+      } else if (event.type === 'tool_execution_start') {
+        eventQueue.push({ type: 'progress', message: `正在${event.toolName === 'main_status' ? '查看主线' : '读取旁支资料'}…` });
+      } else if (event.type === 'tool_execution_end') {
+        eventQueue.push({ type: 'progress', message: '读取完成，正在整理回答…' });
+      } else if (event.type === 'auto_retry_start') {
+        eventQueue.push({ type: 'progress', message: `模型连接暂时失败，正在重试（${event.attempt}/${event.maxAttempts}）…` });
+      }
+      if (resolveEvent) { resolveEvent(); resolveEvent = null; }
+    });
+
+    if (context.signal) {
+      context.signal.addEventListener('abort', () => {
+        void session.abort().catch(() => { });
+        promptDone = true;
+        if (resolveEvent) { resolveEvent(); resolveEvent = null; }
+      });
+    }
+
+    const promptPromise = session.prompt(userMessage, request.images?.length ? {
+      images: request.images.map(({ data, mimeType }) => ({ type: 'image', data, mimeType })),
+    } : undefined)
+      .catch(e => { console.error(`[btw-agent] prompt error: ${e.message}`); promptError = e; })
+      .finally(() => { promptDone = true; if (resolveEvent) { resolveEvent(); resolveEvent = null; } });
+
+    while (!promptDone || eventQueue.length > 0) {
+      if (eventQueue.length === 0) {
+        await new Promise(r => { resolveEvent = r; });
+        continue;
+      }
+      const evt = eventQueue.shift();
+      if (evt) yield evt;
+    }
+
+    unsubscribe();
+    await promptPromise;
+    context.signal?.throwIfAborted();
+
+    const lastAssistant = session.messages.findLast(message => message.role === 'assistant');
+    if (!promptError && ['error', 'aborted'].includes(lastAssistant?.stopReason)) {
+      promptError = new Error(lastAssistant.errorMessage || '模型请求未完成，请检查 API Key、服务地址和网络后重试。');
+    }
+    if (promptError) {
+      yield { type: 'error', message: promptError.message };
+      return;
+    }
+    yield { type: 'done' };
+  } finally {
+    activeRuns = Math.max(0, activeRuns - 1);
   }
 }
 

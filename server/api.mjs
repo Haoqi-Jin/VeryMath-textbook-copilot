@@ -1,5 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -12,6 +13,7 @@ import { handleCourseApi } from './course-api.mjs';
 import { createGeneratedArtifactSaver, getCoursePaths, outputUrl } from './course-store.mjs';
 import { pageRangeError } from '../shared/page-range.mjs';
 import { slideTemplates } from './slide-templates.mjs';
+import { mainRunHub } from './main-run-hub.mjs';
 
 const pdfAssetsRoot = fileURLToPath(new URL('../node_modules/pdfjs-dist/', import.meta.url));
 
@@ -93,6 +95,12 @@ function checkRequest(request) {
   if (request.branch !== undefined && typeof request.branch !== 'boolean') {
     throw new HttpError(400, '旁支对话标记无效。');
   }
+  if (request.conversationId !== undefined && (typeof request.conversationId !== 'string' || !request.conversationId.trim() || request.conversationId.length > 200)) {
+    throw new HttpError(400, '对话标识不正确，请刷新页面后重试。');
+  }
+  if (!request.branch && !request.conversationId) {
+    throw new HttpError(400, '缺少当前对话标识，请刷新页面后重试。');
+  }
   if (request.scope === 'selection' && !request.selectedText.trim()) throw new HttpError(400, '请先选中文字，或改用指定页码。');
   if (request.templateId !== undefined && !slideTemplates.some(template => template.id === request.templateId)) {
     throw new HttpError(400, '请选择白底深蓝、米白宋体或蓝色标题栏模板。');
@@ -121,9 +129,21 @@ async function runAgent(req, res, request, skills) {
   const stop = () => {
     if (!res.writableFinished) controller.abort();
   };
+  const runId = request.branch ? null : randomUUID();
   let endType;
+  let endError = '';
+  let finished = false;
+  const finish = (status, error = '') => {
+    if (!runId || finished) return;
+    finished = true;
+    mainRunHub.finishRun(runId, { status, error });
+  };
+  if (req.aborted || res.destroyed) return;
+  // 先登记再开始流式响应：如果主线已忙碌，这里会抛 409，让接口按 JSON 错误返回。
+  if (runId) {
+    mainRunHub.beginRun({ courseId: request.book.id, conversationId: request.conversationId, runId, request, controller });
+  }
   try {
-    if (req.aborted || res.destroyed) return;
     req.on('aborted', stop);
     res.on('close', stop);
     res.writeHead(200, {
@@ -132,14 +152,15 @@ async function runAgent(req, res, request, skills) {
       'X-Accel-Buffering': 'no',
     });
     res.flushHeaders();
-    await writeEvent(res, {
-      type: 'progress', message: request.scope === 'range'
-        ? `正在准备教材 PDF 第 ${request.pageRange.start}–${request.pageRange.end} 页的任务…` : '正在准备课程资料…'
-    }, controller.signal);
+    const initialProgress = request.scope === 'range'
+      ? `正在准备教材 PDF 第 ${request.pageRange.start}–${request.pageRange.end} 页的任务…` : '正在准备课程资料…';
+    if (runId) mainRunHub.noteProgress(runId, initialProgress);
+    await writeEvent(res, { type: 'progress', message: initialProgress }, controller.signal);
     if (!request.branch) saveGeneratedArtifact = await createGeneratedArtifactSaver(request.book.id, request);
     controller.signal.throwIfAborted();
     for await (const rawEvent of codingAgent(request, {
       signal: controller.signal, ...paths, skills,
+      ...(runId ? { runId } : {}),
       ...(saveGeneratedArtifact?.knowledgeGraphContext || {}),
       outputUrl: (filename) => outputUrl(request.book.id, filename),
     })) {
@@ -149,32 +170,84 @@ async function runAgent(req, res, request, skills) {
       }
       if (event.type === 'done') {
         endType = 'done';
+        // 先落完成状态，再发最后的 done；主窗口收到流结束后就能立刻认领队列。
+        finish('completed');
         break;
       }
       controller.signal.throwIfAborted();
-      if (event.type === 'artifact' && saveGeneratedArtifact) event = { ...event, artifact: await saveGeneratedArtifact(event.artifact) };
-      await writeEvent(res, event, controller.signal);
+      if (event.type === 'artifact' && saveGeneratedArtifact) {
+        event = { ...event, artifact: await saveGeneratedArtifact(event.artifact) };
+        if (runId) mainRunHub.addArtifact(runId, event.artifact);
+      }
+      if (runId && event.type === 'progress') mainRunHub.noteProgress(runId, event.message);
+      if (runId && event.type === 'text') mainRunHub.appendReply(runId, event.content);
       if (event.type === 'error') {
         endType = 'error';
-        break;
+        endError = event.message || 'Coding Agent 执行失败。';
+        finish('error', endError);
       }
+      await writeEvent(res, event, controller.signal);
+      if (event.type === 'error') break;
     }
     if (endType === 'done' && !controller.signal.aborted) {
       await writeEvent(res, { type: 'done' }, controller.signal);
     } else if (!endType && !controller.signal.aborted) {
-      await writeEvent(res, { type: 'error', message: 'Coding Agent 已结束，但没有返回完成信息，请检查接入函数。' }, controller.signal);
+      const message = 'Coding Agent 已结束，但没有返回完成信息，请检查接入函数。';
+      finish('error', message);
+      await writeEvent(res, { type: 'error', message }, controller.signal);
     }
   } catch (error) {
     if (!controller.signal.aborted && !res.destroyed) {
       const reason = error instanceof Error ? error.message : '请稍后重试。';
+      finish('error', reason);
       res.write(`${JSON.stringify({ type: 'error', message: `Coding Agent 执行失败：${reason}` })}\n`);
     }
   } finally {
+    if (controller.signal.aborted) finish('stopped');
+    else if (!finished) finish(endType === 'error' ? 'error' : endType === 'done' ? 'completed' : 'error', endError);
     saveGeneratedArtifact?.dispose();
     req.off('aborted', stop);
     res.off('close', stop);
     if (!res.destroyed) res.end();
   }
+}
+
+function mainRunBinding(req) {
+  const search = new URL(req.url || '/', 'http://localhost').searchParams;
+  const courseId = search.get('courseId') || '';
+  const conversationId = search.get('conversationId') || '';
+  if (!courseId || !conversationId) throw new HttpError(400, '缺少教材或对话标识。');
+  return { courseId, conversationId };
+}
+
+// 主线实况用 SSE 只推送“完整快照 + 递增 sequence”，不镜像模型正文的每个 token。
+async function serveMainRunStream(req, res) {
+  if (req.method !== 'GET') throw new HttpError(405, '主真实况只支持 GET。');
+  const { courseId, conversationId } = mainRunBinding(req);
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders?.();
+  res.write('retry: 2000\n\n');
+  const send = (snapshot) => {
+    if (res.destroyed || res.writableEnded) return;
+    try { res.write(`data: ${JSON.stringify(snapshot)}\n\n`); } catch { /* 连接断开时由 close 清理 */ }
+  };
+  const unsubscribe = mainRunHub.subscribe(courseId, conversationId, send);
+  send(mainRunHub.snapshot(courseId, conversationId));
+  const heartbeat = setInterval(() => {
+    if (!res.destroyed && !res.writableEnded) res.write(': ping\n\n');
+  }, 15000);
+  heartbeat.unref?.();
+  const cleanup = () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+  };
+  req.on('close', cleanup);
+  res.on('close', cleanup);
 }
 
 async function servePdfAsset(req, res, directory, encodedFilename) {
@@ -241,6 +314,12 @@ async function handleApi(req, res, next) {
     if (req.method !== 'GET') throw new HttpError(405, '此地址仅支持 GET。');
     const providerId = new URL(req.url || '/', 'http://localhost').searchParams.get('provider') || '';
     return sendJson(res, 200, await listModels(providerId));
+  }
+  if (pathname === '/api/main-run/stream') return serveMainRunStream(req, res);
+  if (pathname === '/api/main-run/status') {
+    if (req.method !== 'GET') throw new HttpError(405, '主真实况只支持 GET。');
+    const { courseId, conversationId } = mainRunBinding(req);
+    return sendJson(res, 200, mainRunHub.snapshot(courseId, conversationId));
   }
   const assetMatch = /^\/api\/pdf-assets\/(cmaps|standard_fonts|wasm)\/([^/]+)$/.exec(pathname);
   if (assetMatch) return servePdfAsset(req, res, assetMatch[1], assetMatch[2]);

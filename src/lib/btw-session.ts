@@ -6,6 +6,8 @@ export interface BtwSeed {
   branchId: string;
   createdAt: number;
   book: Book;
+  // 主线对话的绑定；旧版本留下的小窗种子可能没有这个字段。
+  conversationId?: string;
   skillId: SkillId;
   modeTitle: string;
   prompt: string;

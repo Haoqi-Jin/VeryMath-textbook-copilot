@@ -1,0 +1,119 @@
+import { useEffect, useState } from 'react';
+
+// 与 server/main-run-hub.mjs 的 SSE 快照保持一致的最小前端类型。
+export type MainRunStatus = 'idle' | 'running' | 'pausing' | 'paused' | 'stopping' | 'completed' | 'stopped' | 'error';
+
+export interface MainRunTool {
+  id: string;
+  name: string;
+  label: string;
+  status: 'running' | 'completed';
+  startedAt: number;
+  endedAt: number | null;
+}
+
+export interface MainRunStep {
+  index: number;
+  status: 'running' | 'completed';
+  startedAt: number;
+  endedAt: number | null;
+  tools: MainRunTool[];
+}
+
+export interface MainRunQueueItem {
+  id: string;
+  source: 'user' | 'btw';
+  prompt: string;
+  createdAt: number;
+  updatedAt: number;
+  contextSummary: string;
+  skillId: string;
+  edited: boolean;
+}
+
+export interface MainRunActivity {
+  id: string;
+  actor: 'user' | 'btw' | 'main';
+  action: string;
+  text: string;
+  at: number;
+}
+
+export interface MainRunInfo {
+  id: string;
+  skillId: string;
+  promptPreview: string;
+  status: MainRunStatus;
+  startedAt: number;
+  endedAt: number | null;
+  stepCount: number;
+  toolCount: number;
+  currentTool: { name: string; label: string; startedAt: number } | null;
+  currentStepIndex: number | null;
+  progress: string;
+  reply: string;
+  error: string;
+  contextSummary: string;
+  steps: MainRunStep[];
+  artifacts: { id: string; title: string; kind: string; url: string }[];
+}
+
+export interface MainRunSnapshot {
+  version: number;
+  courseId: string;
+  conversationId: string;
+  status: MainRunStatus;
+  run: MainRunInfo | null;
+  queue: MainRunQueueItem[];
+  activities: MainRunActivity[];
+  otherConversationActive: boolean;
+  sequence: number;
+  updatedAt: number;
+  serverTime: number;
+}
+
+// 只在需要看见主线的窗口挂载；EventSource 断开时浏览器会按服务端给出的 retry 自动重连。
+export function useMainRunHub(courseId: string | undefined, conversationId: string | undefined) {
+  const [snapshot, setSnapshot] = useState<MainRunSnapshot | null>(null);
+  const [connected, setConnected] = useState(false);
+
+  useEffect(() => {
+    setSnapshot(null);
+    setConnected(false);
+    if (!courseId || !conversationId) return;
+    const url = `/api/main-run/stream?courseId=${encodeURIComponent(courseId)}&conversationId=${encodeURIComponent(conversationId)}`;
+    const source = new EventSource(url);
+    source.onopen = () => setConnected(true);
+    source.onmessage = (event) => {
+      try {
+        const next = JSON.parse(event.data) as MainRunSnapshot;
+        if (next && next.version === 1) {
+          setSnapshot(next);
+          setConnected(true);
+        }
+      } catch { /* 忽略不完整的重连帧 */ }
+    };
+    source.onerror = () => setConnected(false);
+    return () => source.close();
+  }, [courseId, conversationId]);
+
+  return { snapshot, connected };
+}
+
+export function liveLabel(status: MainRunStatus): string {
+  switch (status) {
+    case 'running': return '运行中';
+    case 'pausing': return '将在下一步开始前暂停';
+    case 'paused': return '已暂停';
+    case 'stopping': return '正在停止';
+    case 'completed': return '上一轮已完成';
+    case 'stopped': return '已停止';
+    case 'error': return '上一轮出错';
+    default: return '空闲';
+  }
+}
+
+export function elapsedLabel(startedAt: number, endedAt: number | null | undefined, now: number): string {
+  const seconds = Math.max(0, Math.floor(((endedAt || now) - startedAt) / 1000));
+  return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+}

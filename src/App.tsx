@@ -297,7 +297,7 @@ export default function App() {
     };
     setMessages(current => [...current, { id: userId, role: 'user', content: submittedPrompt, skillId, references: references.map(({ id, title, url }) => ({ id, title, url })), request: requestSnapshot }, { id: assistantId, role: 'assistant', content: '', skillId, request: requestSnapshot, status: 'running', startedAt: Date.now(), progress: '请求已发送，正在准备课程任务…' }]);
     try {
-      await runSkill({ skillId, referenceIds: references.map(item => item.id), ...(skillId === 'slides' && templateId ? { templateId } : {}), book: { id: book.id, title: book.title, filename: book.filename, totalPages: book.totalPages, local: book.local }, chapter: requestChapter, page: requestPage, scope, ...(scope === 'range' ? { pageRange } : {}), ...(skillId === 'knowledge-graph' ? { knowledgeGraphDetail: knowledgeGraphDetail || 'overview' } : {}), selectedText: requestSelectedText, pageText: requestPageText, prompt, artifact: requestedArtifact, thinkingLevel, ...(images.length ? { images: images.map(({ mimeType, data }) => ({ mimeType, data })) } : {}), history: messages.filter(message => message.status !== 'error' && message.status !== 'stopped').map(({ role, content }) => ({ role, content })) }, event => {
+      await runSkill({ skillId, conversationId: reading.conversationId, referenceIds: references.map(item => item.id), ...(skillId === 'slides' && templateId ? { templateId } : {}), book: { id: book.id, title: book.title, filename: book.filename, totalPages: book.totalPages, local: book.local }, chapter: requestChapter, page: requestPage, scope, ...(scope === 'range' ? { pageRange } : {}), ...(skillId === 'knowledge-graph' ? { knowledgeGraphDetail: knowledgeGraphDetail || 'overview' } : {}), selectedText: requestSelectedText, pageText: requestPageText, prompt, artifact: requestedArtifact, thinkingLevel, ...(images.length ? { images: images.map(({ mimeType, data }) => ({ mimeType, data })) } : {}), history: messages.filter(message => message.status !== 'error' && message.status !== 'stopped').map(({ role, content }) => ({ role, content })) }, event => {
         if (abort.signal.aborted || controller.current !== abort) return;
         if (event.type === 'artifact') {
           const artifact = event.artifact;
@@ -442,7 +442,7 @@ export default function App() {
       : message));
     try {
       await runSkill({
-        skillId, referenceIds, ...(skillId === 'slides' && saved?.templateId ? { templateId: saved.templateId } : {}),
+        skillId, conversationId: reading.conversationId, referenceIds, ...(skillId === 'slides' && saved?.templateId ? { templateId: saved.templateId } : {}),
         book: { id: book.id, title: book.title, filename: book.filename, totalPages: book.totalPages, local: book.local },
         chapter: requestChapter, page: requestPage, scope, ...(scope === 'range' ? { pageRange } : {}),
         ...(skillId === 'knowledge-graph' ? { knowledgeGraphDetail: saved?.knowledgeGraphDetail || 'overview' } : {}),
@@ -498,7 +498,7 @@ export default function App() {
       .map(({ role, content }) => ({ role, content }));
     const seed: BtwSeed = {
       version: 1, branchId: crypto.randomUUID(), createdAt: Date.now(),
-      book, skillId, modeTitle: context.modeTitle || '自由问答', prompt,
+      book, conversationId: reading.conversationId, skillId, modeTitle: context.modeTitle || '自由问答', prompt,
       chapter: requestChapter, page: requestPage, scope,
       ...(scope === 'range' && pageRange ? { pageRange } : {}),
       ...(scope === 'selection' && selectionPages ? { selectionPages } : {}),
@@ -526,7 +526,7 @@ export default function App() {
     setBtw({ prompt, content: '', thinking: '', status: 'running', progress: '旁支对话已发送…' });
     try {
       await runSkill({
-        skillId, referenceIds: seed.referenceIds,
+        skillId, conversationId: reading.conversationId, referenceIds: seed.referenceIds,
         ...(skillId === 'slides' && seed.templateId ? { templateId: seed.templateId } : {}),
         book: { id: book.id, title: book.title, filename: book.filename, totalPages: book.totalPages, local: book.local },
         chapter: seed.chapter, page: seed.page, scope: seed.scope,
