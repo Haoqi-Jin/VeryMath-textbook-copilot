@@ -58,7 +58,17 @@ export function describeContext(request) {
     ? `PDF 第 ${request.pageRange.start}–${request.pageRange.end} 页` : '';
   if (request.scope === 'none') parts.push('范围：无范围');
   else parts.push(`范围：${scopeLabel(request.scope)}${range ? `（${range}）` : request.page ? `（PDF 第 ${request.page} 页）` : ''}`);
-  if (request.referenceIds?.length) parts.push(`辅助资料 ${request.referenceIds.length} 份`);
+  if (request.referenceIds?.length) {
+    const titles = Array.isArray(request.referenceTitles)
+      ? request.referenceTitles.map((entry) => entry?.title).filter((title) => typeof title === 'string' && title.trim())
+      : [];
+    const titleHint = titles.length
+      ? `（${clip(titles.slice(0, 3).join('、'), 60)}${titles.length > 3 ? '…' : ''}）` : '';
+    parts.push(`辅助资料 ${request.referenceIds.length} 份${titleHint}`);
+  }
+  if (request.selectedText) parts.push(`选文“${clip(request.selectedText, 40)}”（${request.selectedText.length} 字）`);
+  if (request.pageText) parts.push('当前页正文');
+  if (request.templateId) parts.push('指定课件模板');
   if (request.artifact?.title) parts.push(`当前资料《${clip(request.artifact.title, 40)}》`);
   if (request.images?.length) parts.push(`附图 ${request.images.length} 张`);
   return parts.join('；');
@@ -99,6 +109,7 @@ function publicQueueItem(item) {
     createdAt: item.createdAt, updatedAt: item.updatedAt || item.createdAt,
     contextSummary: item.contextSummary || queueContextSummary(item.request),
     skillId: item.request?.skillId || 'chat',
+    promptLength: item.prompt.length,
     edited: Boolean(item.edited),
   };
 }
@@ -392,6 +403,9 @@ export class MainRunHub {
 
   addQueueItem({ courseId, conversationId, item, actor = 'user' }) {
     const state = this.stateFor(courseId, conversationId);
+    if (!['running', 'pausing', 'paused'].includes(state.run?.status || 'idle')) {
+      throw hubError(409, '主线当前没有运行中的任务，不能排入待发送队列。');
+    }
     if (state.queue.length >= MAX_QUEUE_ITEMS) throw hubError(409, `主线队列最多保留 ${MAX_QUEUE_ITEMS} 条消息。`);
     const prompt = String(item?.prompt || '').trim();
     if (!prompt) throw hubError(400, '待发消息不能为空。');
@@ -419,6 +433,13 @@ export class MainRunHub {
     if (!run) throw hubError(409, '主线当前没有运行中的任务；旁支只在主线运行时替它排队。');
     const { prompt: _prompt, history: _history, images: _images, branch: _branch, ...rest } = run.request;
     return { ...rest, history: [], images: undefined, prompt: '' };
+  }
+
+  getQueueItem(courseId, conversationId, id) {
+    const state = this.stateFor(courseId, conversationId);
+    const item = state.queue.find((entry) => entry.id === id);
+    if (!item) throw hubError(404, '没有找到这条待发消息，它可能已经被发送或删除。');
+    return item;
   }
 
   updateQueueItem({ courseId, conversationId, id, prompt, actor = 'user' }) {

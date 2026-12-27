@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState, type ClipboardEvent, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, Globe, LibraryBig, LoaderCircle, Maximize2, Minimize2, Network, Plus, Quote, RotateCw, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History, type LucideIcon } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileSliders, FileText, Globe, LibraryBig, LoaderCircle, Maximize2, Minimize2, Network, Pause, Play, Plus, Quote, RotateCw, Sparkles, Square, Video, Waypoints, X, ArrowUpRight, History, type LucideIcon } from 'lucide-react';
 import type { Artifact, Book, BtwLaunchContext, Chapter, CourseReference, KnowledgeGraphDetail, Message, PageRange, PromptImage, Scope, SkillId, SkillInfo, ThinkingLevel } from '../lib/types';
 import type { AgentModel } from '../lib/skill-client';
 import type { BtwAnswer } from '../App';
@@ -10,6 +10,8 @@ import './slide-template-picker.css';
 import './scope-picker.css';
 import ModelThinkingPicker from './ModelThinkingPicker';
 import TaskProgress from './TaskProgress';
+import MainQueue from './MainQueue';
+import type { MainRunQueueItem, MainRunStatus } from '../lib/main-run';
 import { useHeaderSlot, useWideHeader } from '../lib/useHeaderSlot';
 import { pageRangeError } from '../../shared/page-range.mjs';
 
@@ -71,6 +73,7 @@ const ConversationMessages = memo(function ConversationMessages({ messages, book
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
   return <div className="messages" aria-live="polite">{messages.map(message => <article key={message.id} className={`message message-${message.role}`}>
     {message.role === 'assistant' && <div className="message-name"><Sparkles size={14} /> Copilot</div>}
+    {message.role === 'user' && message.source && <div className={`message-source is-${message.source}`}>{message.source === 'btw' ? '旁支排入' : '队列发送'}</div>}
     {message.references?.length ? <div className="message-references">{message.references.map(reference => <a key={reference.id} href={reference.url} target="_blank" rel="noreferrer"><FileText size={12} />{reference.title}</a>)}</div> : null}
     {message.thinking ? <div className={`message-thinking${expandedThinking[message.id] ? ' is-open' : ''}`}>
       <button type="button" className="message-thinking-toggle" aria-expanded={Boolean(expandedThinking[message.id])} onClick={() => setExpandedThinking(current => ({ ...current, [message.id]: !current[message.id] }))}>
@@ -95,7 +98,13 @@ interface Props {
   references: CourseReference[]; referenceQuestionId: number; onRemoveReference: (id: string) => void;
   book: Book; page: number; chapter?: Chapter; selectedText: string; onClearSelection: () => void; onShowTextbook: () => void; onShowReferences: () => void;
   contextArtifact?: Artifact; onClearArtifact: () => void;
-  skills: SkillInfo[]; messages: Message[]; busy: boolean; running: boolean; images: PromptImage[]; onAddImage: (image: PromptImage) => void; onRemoveImage: (id: string) => void; onSend: (id: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: KnowledgeGraphDetail, templateId?: string, pageRange?: PageRange, images?: PromptImage[]) => void;
+  skills: SkillInfo[]; messages: Message[]; busy: boolean; running: boolean; images: PromptImage[]; onAddImage: (image: PromptImage) => void; onRemoveImage: (id: string) => void;
+  onSend: (id: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: KnowledgeGraphDetail, templateId?: string, pageRange?: PageRange, images?: PromptImage[]) => void;
+  onQueue?: (id: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: KnowledgeGraphDetail, templateId?: string, pageRange?: PageRange, images?: PromptImage[]) => Promise<boolean>;
+  mainQueue?: MainRunQueueItem[]; mainStatus?: MainRunStatus; mainControlNotice?: string; queueOpsBusy?: boolean;
+  onPause?: () => void; onResume?: () => void; onContinueQueue?: () => void;
+  onLoadQueuePrompt?: (id: string) => Promise<string>;
+  onEditQueue?: (id: string, prompt: string) => Promise<boolean>; onRemoveQueue?: (id: string) => void; onMoveQueue?: (id: string, toIndex: number) => void;
   thinkingLevel: ThinkingLevel; onThinkingLevel: (next: ThinkingLevel) => void;
   model: string; models: AgentModel[]; onModelChange: (next: string) => Promise<void>;
   // 旁支对话（/btw）：回答只在内存里，不写主线 messages。
@@ -130,11 +139,11 @@ export default function CopilotPanel(props: Props) {
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [commandIndex, setCommandIndex] = useState(0);
   const [referencesOpen, setReferencesOpen] = useState(false);
-  // 本轮运行时按回车只暂存内容，用一次提示告诉用户"已经记住了"。
-  const [queuedHint, setQueuedHint] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
+  // 排队请求返回前不重复提交，避免按两次 Enter 把同一句话排两遍。
+  const queueing = useRef(false);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const skillMenu = useRef<HTMLDivElement>(null);
   const referenceMenu = useRef<HTMLDivElement>(null);
@@ -260,7 +269,6 @@ export default function CopilotPanel(props: Props) {
     const next = `/${command.command} `;
     setPrompt(next);
     setCommandIndex(0);
-    setQueuedHint(false);
     setSkillsOpen(false);
     requestAnimationFrame(() => {
       const element = input.current;
@@ -295,7 +303,7 @@ export default function CopilotPanel(props: Props) {
     if (btwCommand) {
       // 不带问题也允许打开旁支控制台；带问题则把问题作为首条消息带过去。
       // 只有主线 Agent 运行时允许并行旁支；其它忙碌状态仍等待当前操作完成。
-      if (busy && !props.running) { setQueuedHint(true); return; }
+      if (busy && !props.running) return;
       if (!props.onBtw) return;
       props.onBtw(btwQuestion, {
         skillId: 'chat', modeTitle: '自由问答', scope: currentScope,
@@ -304,16 +312,29 @@ export default function CopilotPanel(props: Props) {
       });
       setPrompt('');
       setImageError('');
-      setQueuedHint(false);
       setSkillsOpen(false);
       return;
     }
-    // 本轮还在跑：保留已输入的文字并给出提示，不清空也不丢弃。
-    if (busy && trimmedPrompt) { setImageError(''); setQueuedHint(true); return; }
+    // 主线还在运行：按 Enter 不再只是暂存，而是加入主线的待发送队列。
+    // 队列成功后清空输入；失败时保留文字，避免用户重写。
+    if (props.running) {
+      if (!props.onQueue || queueing.current) return;
+      queueing.current = true;
+      setImageError('');
+      const submitted = prompt;
+      void props.onQueue(turnSkillId, message, requestScope, slashCommand?.command === 'knowledge-graph' ? knowledgeGraphDetail : undefined, slashCommand?.command === 'slides' ? templateId || undefined : undefined, requestScope === 'range' ? pageRange : undefined, props.images)
+        .then(queued => {
+          if (!queued) return;
+          setPrompt(current => current === submitted ? '' : current);
+          setSkillsOpen(false);
+        })
+        .catch(() => { /* 主线已提示失败；保留输入，避免用户重写。 */ })
+        .finally(() => { queueing.current = false; });
+      return;
+    }
     if (busy) return;
     props.onSend(turnSkillId, message, requestScope, slashCommand?.command === 'knowledge-graph' ? knowledgeGraphDetail : undefined, slashCommand?.command === 'slides' ? templateId || undefined : undefined, requestScope === 'range' ? pageRange : undefined, props.images);
     setPrompt('');
-    setQueuedHint(false);
     setSkillsOpen(false);
   }
 
@@ -352,11 +373,30 @@ export default function CopilotPanel(props: Props) {
         <div>{props.btw.thinking}</div>
       </details> : null}
       {props.btw.content && <Markdown book={book}>{props.btw.content}</Markdown>}
+      {props.btw.actions?.length ? <div className="btw-card-actions" aria-label="旁支执行的动作">
+        {props.btw.actions.map(action => <div key={action.id} className={`btw-card-action is-${action.status}`}>
+          <strong>{action.label}</strong><span>{action.summary}</span>
+        </div>)}
+      </div> : null}
       {props.btw.status === 'running' && <p className="btw-status"><LoaderCircle size={13} className="spin" />{props.btw.progress || '正在回答…'}</p>}
-      {props.btw.status === 'error' && <p className="btw-status is-error"><AlertCircle size={13} />{props.btw.progress || '旁支对话失败。'}</p>}
+      {(props.btw.status === 'error' || props.btw.status === 'stopped') && <p className={`btw-status${props.btw.status === 'error' ? ' is-error' : ''}`}><AlertCircle size={13} />{props.btw.progress || (props.btw.status === 'stopped' ? '已停止。' : '旁支对话失败。')}</p>}
     </section>}
 
     <div className="composer-area">
+      {props.running && props.mainStatus === 'pausing' && <p className="composer-queue-note is-control" role="status">正在等待当前助手步骤结束，随后暂停；需要立刻停住请按停止。</p>}
+      {props.running && props.mainStatus === 'paused' && <p className="composer-queue-note is-control" role="status">主线已暂停。已经读过的教材、工具结果和当前回答都会保留；点继续按钮从同一会话接着跑。</p>}
+      {props.running && props.mainStatus === 'stopping' && <p className="composer-queue-note is-control" role="status">正在停止主线；队列会保留，停止后不会自动继续。</p>}
+      {props.mainControlNotice && <p className="composer-queue-note is-control" role="status">{props.mainControlNotice}</p>}
+      <MainQueue
+        items={props.mainQueue || []}
+        status={props.mainStatus || 'idle'}
+        busy={Boolean(props.queueOpsBusy)}
+        onLoadPrompt={props.onLoadQueuePrompt || (async () => { throw new Error('队列操作暂不可用。'); })}
+        onEdit={props.onEditQueue || (async () => false)}
+        onRemove={props.onRemoveQueue || (() => {})}
+        onMove={props.onMoveQueue || (() => {})}
+        onContinue={() => props.onContinueQueue?.()}
+      />
       {props.references.length > 0 && <div className="composer-references" aria-label="本轮参考的教材与资料">
         <span title={book.title}>教材</span>
         {!textbookTask && <div className="composer-reference-control" ref={referenceMenu}>
@@ -400,14 +440,13 @@ export default function CopilotPanel(props: Props) {
           onChange={event => {
             const value = event.target.value;
             setPrompt(value);
-            if (queuedHint) setQueuedHint(false);
             setSkillsOpen(commandQueryFromInput(value) !== null);
             setCommandIndex(0);
           }}
           onFocus={() => { setReferencesOpen(false); setModelMenuOpen(false); }}
           onPaste={handlePaste}
           className={busy && prompt.trim() && !btwCommand ? 'is-queued' : undefined}
-          placeholder={props.images.length ? '关于这些图片，你想了解什么？' : busy ? '可以先写下一句；输入 /btw 旁支提问，主线任务不中断…' : '关于这本教材，你想了解什么？输入 / 调用工具，默认自由问答'}
+          placeholder={props.images.length ? '关于这些图片，你想了解什么？' : props.running ? `${props.mainStatus === 'paused' ? '主线已暂停' : '主线运行中'}：按 Enter 加入待发送队列；输入 /btw 可旁支提问…` : busy ? '请稍候，当前操作完成后即可发送…' : '关于这本教材，你想了解什么？输入 / 调用工具，默认自由问答'}
           aria-label="向 Copilot 输入要求，输入斜杠可调用本次工具"
           aria-controls={slashMenuOpen ? 'slash-command-menu' : undefined}
           aria-activedescendant={slashMenuOpen && filteredCommands.length ? `slash-command-${filteredCommands[highlightedIndex].command}` : undefined}
@@ -425,8 +464,8 @@ export default function CopilotPanel(props: Props) {
           }} />
         {props.images.length > 0 && <div className="image-attachments" aria-label="本轮图片附件">{props.images.map((image, index) => <div className="image-attachment" key={image.id}><img src={promptImageUrl(image)} alt={`本轮图片 ${index + 1}`} /><button type="button" className="image-attachment-remove" onClick={() => props.onRemoveImage(image.id)} aria-label={`移除图片 ${index + 1}`} title="移除图片"><X size={12} /></button></div>)}</div>}
         {imageError && <p className="image-attachment-error" role="alert">{imageError}</p>}
-        {queuedHint && busy && !btwCommand && <p className="composer-queue-note" role="status">任务进行中，这段内容已暂存；本轮结束后按 Enter 即可发送。需要现在追问，可输入 /btw ... 另开旁支对话。</p>}
         {props.running && btwCommand && !scopeError && <p className="composer-queue-note" role="status">{btwQuestion ? '旁支提问：按 Enter 发送，主线任务继续运行，回答不会进入主线对话。' : '旁支控制台：按 Enter 打开小窗，查看主线实况。'}</p>}
+        {props.running && !btwCommand && trimmedPrompt && <p className="composer-queue-note" role="status">主线正在运行：按 Enter 会把这条消息加入待发送队列（保留当前范围、资料和图片），可在输入框上方查看和调整。</p>}
         {slashCommand?.defaultPage && currentScope === 'none' && !busy && <p className="composer-queue-note" role="status">本次 /{slashCommand.command} 将按当前页处理，不改变你的范围设置。</p>}
         {slashMenuOpen && <div className="skill-menu" ref={skillMenu}>
           <div className="skill-menu-items" id="slash-command-menu" role="listbox" aria-label="斜杠命令">
@@ -442,7 +481,14 @@ export default function CopilotPanel(props: Props) {
           </div>
           <div className="skill-menu-note" role="note">工具只对本次提问生效，不影响默认的自由问答。</div>
         </div>}
-        <div className="composer-bottom"><div className="composer-options"><ModelThinkingPicker model={props.model} models={props.models} thinkingLevel={thinkingLevel} open={modelMenuOpen} onOpenChange={onModelMenuOpenChange} onModelChange={props.onModelChange} onThinkingLevel={setThinkingLevel} disabled={busy} /><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => { setScopeOpen(!scopeOpen); setModelMenuOpen(false); }}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <>{btwSendable && <button className="send-button" onClick={submit} aria-label={btwQuestion ? '发送旁支提问' : '打开旁支控制台'} title={btwQuestion ? '发送旁支提问（Enter），主线任务继续运行' : '打开旁支控制台（Enter）'}><ArrowUp size={19} /></button>}<button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button></> : <button className="send-button" onClick={submit} disabled={busy || (slashMenuOpen && filteredCommands.length > 0) || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
+        <div className="composer-bottom"><div className="composer-options"><ModelThinkingPicker model={props.model} models={props.models} thinkingLevel={thinkingLevel} open={modelMenuOpen} onOpenChange={onModelMenuOpenChange} onModelChange={props.onModelChange} onThinkingLevel={setThinkingLevel} disabled={busy} /><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => { setScopeOpen(!scopeOpen); setModelMenuOpen(false); }}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <>{btwSendable && <button className="send-button" onClick={submit} aria-label={btwQuestion ? '发送旁支提问' : '打开旁支控制台'} title={btwQuestion ? '发送旁支提问（Enter），主线任务继续运行' : '打开旁支控制台（Enter）'}><ArrowUp size={19} /></button>}{(props.mainStatus === 'running' || props.mainStatus === 'pausing' || props.mainStatus === 'paused') && <button
+              type="button"
+              className="run-control-button"
+              disabled={!props.onPause && !props.onResume}
+              onClick={props.mainStatus === 'running' ? props.onPause : props.onResume}
+              aria-label={props.mainStatus === 'running' ? '在当前步骤结束后暂停主线' : props.mainStatus === 'paused' ? '继续主线' : '取消暂停'}
+              title={props.mainStatus === 'running' ? '在当前助手步骤结束后暂停，不打断正在输出的内容' : props.mainStatus === 'paused' ? '从同一个会话继续主线' : '取消已请求的暂停，继续运行'}
+            >{props.mainStatus === 'running' ? <Pause size={14} /> : <Play size={14} />}</button>}<button className="send-button" onClick={props.onStop} aria-label="停止任务" title="立即停止主线"><Square size={15} fill="currentColor" /></button></> : <button className="send-button" onClick={submit} disabled={busy || (slashMenuOpen && filteredCommands.length > 0) || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
       </div>
     </div>
   </aside>;

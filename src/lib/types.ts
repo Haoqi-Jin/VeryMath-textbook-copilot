@@ -143,6 +143,8 @@ export interface SkillRequest {
   templateId?: string;
   artifact?: Artifact;
   referenceIds?: string[];
+  // 队列会保留发送时的资料标题，随后重放时不必依赖主窗口当前选中的资料。
+  referenceTitles?: { id: string; title: string; url: string }[];
   images?: Pick<PromptImage, 'mimeType' | 'data'>[];
   thinkingLevel?: ThinkingLevel;
   branch?: boolean;
@@ -177,7 +179,9 @@ export type SkillEvent =
   | { type: 'text'; content: string }
   | { type: 'thinking'; content: string }
   | { type: 'artifact'; artifact: Artifact }
+  | { type: 'action'; action: string; label: string; status: 'done' | 'error'; summary: string }
   | { type: 'done' }
+  | { type: 'stopped'; message?: string }
   | { type: 'error'; message: string };
 
 /** /btw 启动时的界面上下文：沿用主线的范围与附件；旁支固定走自由问答。 */
@@ -220,5 +224,7 @@ export interface Message {
   artifacts?: Artifact[];
   /** 模型原生思考内容；只有开启了思考模式的模型才会产生。 */
   thinking?: string;
+  /** 消息来源：旁支排入的队列消息会在主窗口显示来源。 */
+  source?: 'user' | 'btw';
   request?: MessageRequest;
 }

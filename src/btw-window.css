@@ -296,6 +296,65 @@
    padding: 14px 14px 16px
 }
 
+.btw-action-cards {
+   display: flex;
+   flex-direction: column;
+   gap: 6px;
+   padding: 0 14px 16px
+}
+
+.btw-action-card {
+   display: flex;
+   align-items: flex-start;
+   gap: 8px;
+   padding: 8px 10px;
+   border: 1px solid var(--accent-border);
+   border-radius: 8px;
+   background: var(--surface);
+   color: var(--text-secondary);
+   font-size: 12px;
+   line-height: 1.5
+}
+
+.btw-action-card.is-error {
+   border-color: #e3b6be;
+   background: #fdf1f2
+}
+
+.btw-action-icon {
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+   flex: 0 0 auto;
+   width: 20px;
+   height: 20px;
+   border-radius: 50%;
+   background: var(--accent-soft);
+   color: var(--accent)
+}
+
+.btw-action-card.is-error .btw-action-icon {
+   background: #f9dfe3;
+   color: var(--danger)
+}
+
+.btw-action-body {
+   flex: 1 1 auto;
+   min-width: 0
+}
+
+.btw-action-body strong {
+   display: block;
+   color: var(--text);
+   font-size: 12px;
+   font-weight: 600
+}
+
+.btw-action-body p {
+   margin: 3px 0 0;
+   overflow-wrap: anywhere
+}
+
 .btw-window-messages .message-user {
    white-space: pre-wrap;
    overflow-wrap: anywhere
@@ -657,11 +716,24 @@
 }
 
 .btw-live-queue-prompt {
-  flex: 1 1 auto;
-  min-width: 0;
+  display: block;
   overflow-wrap: anywhere;
   line-height: 1.45;
   color: var(--text-secondary);
+}
+
+.btw-live-queue-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.btw-live-queue-context {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .btw-live-source {
@@ -677,6 +749,97 @@
 .btw-live-source.is-btw {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.btw-live-controls {
+  margin-top: 10px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.btw-live-controls .btw-live-section-title {
+  margin-top: 0;
+}
+
+.btw-live-control-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.btw-live-control-buttons button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.btw-live-control-buttons button:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.btw-live-control-buttons button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.btw-live-control-buttons button.is-danger {
+  color: #a53a2c;
+}
+
+.btw-live-control-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.btw-queue-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.btw-queue-strip:hover {
+  background: var(--surface-muted, #eee);
+}
+
+.btw-queue-strip-count,
+.btw-queue-strip-more {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.btw-queue-strip-prompt {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @keyframes btw-live-pulse {

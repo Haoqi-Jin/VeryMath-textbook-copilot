@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookMarked, BookOpen, Bookmark, Check, ChevronDown, ChevronRight, ChevronsLeft, FileText, FolderOpen, Network, Waypoints, LibraryBig, LoaderCircle, Menu, PanelLeft, Plus, Presentation, Search, Settings2, Sparkles, Upload, X, CircleHelp, History, AlertCircle } from 'lucide-react';
-import type { Artifact, Book, BtwLaunchContext, Chapter, ConversationInfo, CourseReference, Message, MessageRequest, PageRange, PromptImage, QuizQuestion, ReadingState, Scope, SkillId, SkillInfo, ThinkingLevel } from './lib/types';
+import type { Artifact, Book, BtwLaunchContext, Chapter, ConversationInfo, CourseReference, Message, MessageRequest, PageRange, PromptImage, QuizQuestion, ReadingState, Scope, SkillId, SkillInfo, SkillRequest, ThinkingLevel } from './lib/types';
 import { getAgentStatus, getSkills, runSkill, saveAgentConfig, skillsFromStatus, type AgentStatus } from './lib/skill-client';
 import { resolveThinkingLevel } from './lib/model-thinking';
 import { editMindmapNode, getConversation, listConversations, saveBookMetadata, savePageText, uploadBook } from './lib/storage';
@@ -20,6 +20,7 @@ import { useColumnWidths } from './components/ColumnResizers';
 import { DEFAULT_THEME, isThemeId } from './lib/theme';
 import { createPromptImage, PROMPT_IMAGE_LIMIT, PROMPT_IMAGE_TOTAL_LIMIT } from './lib/image-attachments';
 import { openBtwWindow, type BtwSeed } from './lib/btw-session';
+import { useMainRunHub, controlMainRun, addMainQueueItem, editMainQueueItem, removeMainQueueItem, moveMainQueueItem, claimNextMainQueueItem, getMainQueuePrompt } from './lib/main-run';
 
 type ReaderSection = 'materials' | 'mindmaps' | 'knowledge-graphs' | 'quizzes' | 'slides';
 interface SendSkillOptions {
@@ -27,13 +28,20 @@ interface SendSkillOptions {
   ignoreReferences?: boolean;
   ignoreContextArtifact?: boolean;
 }
+interface PreparedSkillRun {
+  request: SkillRequest;
+  submittedPrompt: string;
+  requestSnapshot: MessageRequest;
+  references: Pick<CourseReference, 'id' | 'title' | 'url'>[];
+}
 // 旁支回答：只存在于内存里，刷新即消失，不进入 messages 与历史。
 export interface BtwAnswer {
   prompt: string;
   content: string;
   thinking: string;
-  status: 'running' | 'done' | 'error';
+  status: 'running' | 'done' | 'error' | 'stopped';
   progress?: string;
+  actions?: { id: string; action: string; label: string; status: 'done' | 'error'; summary: string; at: number }[];
 }
 // 独立成标签的类型不再进入「学习资料」总览。
 const sectionKinds = { mindmaps: 'mindmap', 'knowledge-graphs': 'knowledge-graph', quizzes: 'quiz', slides: 'slides' } as const;
@@ -68,6 +76,12 @@ export default function App() {
   const [pageNavigationId, setPageNavigationId] = useState(0);
   const activeReading = useRef({ bookId: book?.id, page });
   activeReading.current = { bookId: book?.id, page };
+  const messagesRef = useRef<Message[]>(messages);
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
+  const queueDispatching = useRef(false);
+  const stopRequested = useRef(false);
+  const [queueBusy, setQueueBusy] = useState(false);
+  const { snapshot: mainRunSnapshot } = useMainRunHub(book?.id, reading.conversationId);
   const [selectedReferences, setSelectedReferences] = useState<CourseReference[]>([]);
   const [referenceQuestionId, setReferenceQuestionId] = useState(0);
   const [selectedText, setSelectedText] = useState('');
@@ -223,7 +237,16 @@ export default function App() {
       setMobileView('reader');
     }
   }
-  function stopTask() { controller.current?.abort(); controller.current = null; setBusy(false); setMessages(current => current.map(message => message.status === 'running' ? { ...message, status: 'stopped', progress: '已停止。你可以调整要求后重新发送。' } : message)); }
+  async function stopTask() {
+    if (!controller.current) return;
+    stopRequested.current = true;
+    setMessages(current => current.map(message => message.status === 'running' ? { ...message, progress: '正在停止主线…' } : message));
+    if (book && reading.conversationId) {
+      try { await controlMainRun(book.id, reading.conversationId, 'stop'); return; }
+      catch { /* 主线可能刚好结束；下面仍用本地中止兜底 */ }
+    }
+    controller.current?.abort();
+  }
   function clearSelection() { setSelectedText(''); setSelectionPages(null); window.getSelection()?.removeAllRanges(); }
 
   const addPromptImage = useCallback((image: PromptImage) => {
@@ -264,14 +287,13 @@ export default function App() {
     setToast('补充文字已保存。');
   }
 
-  async function sendSkill(skillId: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: 'overview' | 'detailed', templateId?: string, artifactOverride?: Artifact, pageRange?: PageRange, images: PromptImage[] = [], options: SendSkillOptions = {}) {
-    if (!book || busy || workspace.switching || conversationChanging.current) return;
+  function prepareSkillRequest(skillId: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: 'overview' | 'detailed', templateId?: string, artifactOverride?: Artifact, pageRange?: PageRange, images: PromptImage[] = [], options: SendSkillOptions & { includeHistory?: boolean } = {}): PreparedSkillRun | null {
+    if (!book) { setToast('请先打开一本教材。'); return null; }
     if (scope === 'range') {
       const error = pageRangeError(pageRange, book.totalPages);
-      if (error) { setToast(error); return; }
+      if (error) { setToast(error); return null; }
     }
-    if (scope === 'selection' && !selectedText.trim()) { setToast('请先在教材上拖选文字，或改用指定页码。'); return; }
-    if (images.length && options.consumeComposerImages) { promptImagesRef.current = []; setPromptImages([]); }
+    if (scope === 'selection' && !selectedText.trim()) { setToast('请先在教材上拖选文字，或改用指定页码。'); return null; }
     const quotePages = selectedText ? selectionPages : null;
     const quotedPages = scope === 'selection' ? quotePages : null;
     const requestPage = scope === 'none' ? 1 : scope === 'range' ? pageRange!.start : artifactOverride?.source?.page ?? quotedPages?.start ?? page;
@@ -283,26 +305,55 @@ export default function App() {
     const requestedArtifact = artifactOverride ?? (options.ignoreContextArtifact ? undefined : contextArtifact);
     const textbookTask = ['slides', 'mindmap', 'knowledge-graph', 'video'].some(kind => kind === skillId || kind === requestedArtifact?.kind);
     const references = options.ignoreReferences || textbookTask ? [] : selectedReferences;
-    const abort = new AbortController(); controller.current = abort; setBusy(true);
-    setMobileView('copilot');
-    const userId = crypto.randomUUID(), assistantId = crypto.randomUUID();
-    const submittedPrompt = `${scope === 'range' ? `【教材 PDF 第 ${pageRange!.start}–${pageRange!.end} 页】\n` : ''}${prompt}${images.length ? `\n[附图 ${images.length} 张]` : ''}`;
     const requestSelectedText = !artifactOverride && scope === 'selection' ? quote : '';
     const requestPageText = scope !== 'none' && requestPage === page ? pageText : '';
+    const submittedPrompt = `${scope === 'range' ? `【教材 PDF 第 ${pageRange!.start}–${pageRange!.end} 页】\n` : ''}${prompt}${images.length ? `\n[附图 ${images.length} 张]` : ''}`;
     const requestSnapshot: MessageRequest = {
       skillId, prompt, scope, page: requestPage, referenceIds: references.map(item => item.id),
       selectedText: requestSelectedText, pageText: requestPageText, thinkingLevel, imageCount: images.length,
       ...(pageRange ? { pageRange } : {}), ...(skillId === 'knowledge-graph' ? { knowledgeGraphDetail: knowledgeGraphDetail || 'overview' } : {}),
       ...(skillId === 'slides' && templateId ? { templateId } : {}), ...(requestedArtifact ? { artifactId: requestedArtifact.id } : {}),
     };
-    setMessages(current => [...current, { id: userId, role: 'user', content: submittedPrompt, skillId, references: references.map(({ id, title, url }) => ({ id, title, url })), request: requestSnapshot }, { id: assistantId, role: 'assistant', content: '', skillId, request: requestSnapshot, status: 'running', startedAt: Date.now(), progress: '请求已发送，正在准备课程任务…' }]);
+    const request: SkillRequest = {
+      skillId, conversationId: reading.conversationId, referenceIds: references.map(item => item.id),
+      ...(skillId === 'slides' && templateId ? { templateId } : {}),
+      book: { id: book.id, title: book.title, filename: book.filename, totalPages: book.totalPages, local: book.local },
+      chapter: requestChapter, page: requestPage, scope,
+      ...(scope === 'range' ? { pageRange } : {}),
+      ...(skillId === 'knowledge-graph' ? { knowledgeGraphDetail: knowledgeGraphDetail || 'overview' } : {}),
+      selectedText: requestSelectedText, pageText: requestPageText, prompt, artifact: requestedArtifact, thinkingLevel,
+      ...(images.length ? { images: images.map(({ mimeType, data }) => ({ mimeType, data })) } : {}),
+      referenceTitles: references.map(({ id, title, url }) => ({ id, title, url })),
+      history: options.includeHistory === false ? [] : messages.filter(message => message.status !== 'error' && message.status !== 'stopped').map(({ role, content }) => ({ role, content })),
+    };
+    return {
+      request, submittedPrompt, requestSnapshot,
+      references: references.map(({ id, title, url }) => ({ id, title, url })),
+    };
+  }
+
+  async function executeSkillRequest(prepared: PreparedSkillRun, source?: 'user' | 'btw'): Promise<'done' | 'error' | 'stopped'> {
+    stopRequested.current = false;
+    const abort = new AbortController();
+    controller.current = abort;
+    setBusy(true);
+    setMobileView('copilot');
+    const userId = crypto.randomUUID(), assistantId = crypto.randomUUID();
+    setMessages(current => [...current,
+      { id: userId, role: 'user', content: prepared.submittedPrompt, skillId: prepared.request.skillId, references: prepared.references, ...(source ? { source } : {}), request: prepared.requestSnapshot },
+      { id: assistantId, role: 'assistant', content: '', skillId: prepared.request.skillId, request: prepared.requestSnapshot, status: 'running', startedAt: Date.now(), progress: source === 'btw' ? '旁支排入的任务已开始，正在准备…' : '请求已发送，正在准备课程任务…', ...(source ? { source } : {}) },
+    ]);
+    let outcome: 'done' | 'error' | 'stopped' = 'stopped';
     try {
-      await runSkill({ skillId, conversationId: reading.conversationId, referenceIds: references.map(item => item.id), ...(skillId === 'slides' && templateId ? { templateId } : {}), book: { id: book.id, title: book.title, filename: book.filename, totalPages: book.totalPages, local: book.local }, chapter: requestChapter, page: requestPage, scope, ...(scope === 'range' ? { pageRange } : {}), ...(skillId === 'knowledge-graph' ? { knowledgeGraphDetail: knowledgeGraphDetail || 'overview' } : {}), selectedText: requestSelectedText, pageText: requestPageText, prompt, artifact: requestedArtifact, thinkingLevel, ...(images.length ? { images: images.map(({ mimeType, data }) => ({ mimeType, data })) } : {}), history: messages.filter(message => message.status !== 'error' && message.status !== 'stopped').map(({ role, content }) => ({ role, content })) }, event => {
+      await runSkill(prepared.request, event => {
         if (abort.signal.aborted || controller.current !== abort) return;
         if (event.type === 'artifact') {
           const artifact = event.artifact;
           setArtifacts(current => [...current.filter(item => item.id !== artifact.id), artifact]); openArtifact(artifact);
         }
+        if (event.type === 'done') outcome = 'done';
+        else if (event.type === 'error') outcome = 'error';
+        else if (event.type === 'stopped') outcome = 'stopped';
         setMessages(current => current.map(message => {
           if (message.id !== assistantId) return message;
           if (event.type === 'progress') return { ...message, progress: event.message };
@@ -310,13 +361,143 @@ export default function App() {
           if (event.type === 'thinking') return { ...message, thinking: (message.thinking || '') + event.content };
           if (event.type === 'artifact') return { ...message, artifacts: [...(message.artifacts || []).filter(item => item.id !== event.artifact.id), event.artifact] };
           if (event.type === 'done') return { ...message, status: 'done', progress: undefined };
+          if (event.type === 'stopped') return { ...message, status: 'stopped', progress: event.message || '已停止。你可以调整要求后重新发送。' };
           if (event.type === 'error') return { ...message, status: 'error', progress: event.message };
           return message;
         }));
       }, abort.signal);
+      if (abort.signal.aborted) outcome = 'stopped';
     } catch (error) {
-      if (!abort.signal.aborted && controller.current === abort) setMessages(current => current.map(message => message.id === assistantId ? { ...message, status: 'error', progress: error instanceof Error ? error.message : '学习工具暂时无法连接。' } : message));
-    } finally { if (controller.current === abort) { controller.current = null; setBusy(false); } }
+      if (abort.signal.aborted) {
+        outcome = 'stopped';
+      } else {
+        outcome = 'error';
+        if (controller.current === abort) setMessages(current => current.map(message => message.id === assistantId ? { ...message, status: 'error', progress: error instanceof Error ? error.message : '学习工具暂时无法连接。' } : message));
+      }
+    } finally {
+      if (outcome === 'stopped' || abort.signal.aborted) {
+        setMessages(current => current.map(message => message.id === assistantId && message.status === 'running'
+          ? { ...message, status: 'stopped', progress: '已停止。你可以调整要求后重新发送。' } : message));
+      }
+      if (controller.current === abort) { controller.current = null; setBusy(false); }
+    }
+    return outcome;
+  }
+
+  async function sendSkill(skillId: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: 'overview' | 'detailed', templateId?: string, artifactOverride?: Artifact, pageRange?: PageRange, images: PromptImage[] = [], options: SendSkillOptions = {}) {
+    if (!book || busy || workspace.switching || conversationChanging.current || queueDispatching.current) return;
+    const prepared = prepareSkillRequest(skillId, prompt, scope, knowledgeGraphDetail, templateId, artifactOverride, pageRange, images, { ...options, includeHistory: true });
+    if (!prepared) return;
+    if (images.length && options.consumeComposerImages) { promptImagesRef.current = []; setPromptImages([]); }
+    const outcome = await executeSkillRequest(prepared);
+    if (outcome === 'done' && !stopRequested.current) await drainMainQueue();
+  }
+
+  async function queueSkill(skillId: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: 'overview' | 'detailed', templateId?: string, artifactOverride?: Artifact, pageRange?: PageRange, images: PromptImage[] = [], options: SendSkillOptions = {}): Promise<boolean> {
+    if (!book || workspace.switching || conversationChanging.current || !agentBusy) return false;
+    const prepared = prepareSkillRequest(skillId, prompt, scope, knowledgeGraphDetail, templateId, artifactOverride, pageRange, images, { ...options, includeHistory: false });
+    if (!prepared) return false;
+    try {
+      await addMainQueueItem(book.id, reading.conversationId, prepared.request);
+      if (images.length && options.consumeComposerImages) { promptImagesRef.current = []; setPromptImages([]); }
+      setToast('已排入待发送队列；主线当前任务正常结束后会按顺序发送。');
+      return true;
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : '排入队列失败，请稍后重试。');
+      return false;
+    }
+  }
+
+  async function drainMainQueue(options: { manual?: boolean } = {}) {
+    if (!book || queueDispatching.current) return;
+    if (options.manual) stopRequested.current = false;
+    queueDispatching.current = true;
+    try {
+      while (true) {
+        setQueueBusy(true);
+        // 让上一轮结束时的消息状态先提交，队列中的下一条要看到它的回答。
+        await new Promise(resolve => setTimeout(resolve, 40));
+        let claimed;
+        try {
+          claimed = await claimNextMainQueueItem(book.id, reading.conversationId);
+        } catch (error) {
+          if (options.manual) setToast(error instanceof Error ? error.message : '无法开始下一条待发送消息。');
+          break;
+        }
+        const item = claimed.item;
+        if (!item) break;
+        // 认领完成即进入普通运行态；排队项在运行中仍可在主窗口修改、移动或删除。
+        setQueueBusy(false);
+        if (item.source === 'btw') setToast(`正在处理旁支排入的消息：${item.prompt.slice(0, 40)}`);
+        const { branch: _branch, ...rest } = item.request;
+        const request: SkillRequest = {
+          ...rest,
+          conversationId: reading.conversationId,
+          history: messagesRef.current.filter(message => message.status !== 'error' && message.status !== 'stopped')
+            .map(({ role, content }) => ({ role, content })),
+        };
+        const range = request.scope === 'range' && request.pageRange ? `【教材 PDF 第 ${request.pageRange.start}–${request.pageRange.end} 页】\n` : '';
+        const imageCount = request.images?.length || 0;
+        const prepared: PreparedSkillRun = {
+          request,
+          submittedPrompt: `${range}${request.prompt}${imageCount ? `\n[附图 ${imageCount} 张]` : ''}`,
+          requestSnapshot: {
+            skillId: request.skillId, prompt: request.prompt, scope: request.scope, page: request.page,
+            referenceIds: request.referenceIds || [], selectedText: request.selectedText, pageText: request.pageText,
+            thinkingLevel: request.thinkingLevel, imageCount,
+            ...(request.pageRange ? { pageRange: request.pageRange } : {}),
+            ...(request.knowledgeGraphDetail ? { knowledgeGraphDetail: request.knowledgeGraphDetail } : {}),
+            ...(request.templateId ? { templateId: request.templateId } : {}),
+            ...(request.artifact ? { artifactId: request.artifact.id } : {}),
+          },
+          references: (request.referenceTitles?.length
+            ? request.referenceTitles.filter(reference => request.referenceIds?.includes(reference.id))
+            : selectedReferences.filter(reference => request.referenceIds?.includes(reference.id)))
+            .map(({ id, title, url }) => ({ id, title, url })),
+        };
+        const outcome = await executeSkillRequest(prepared, item.source);
+        if (outcome !== 'done' || stopRequested.current) break;
+      }
+    } finally {
+      queueDispatching.current = false;
+      setQueueBusy(false);
+    }
+  }
+
+  async function pauseMainRun() {
+    if (!book) return;
+    try { await controlMainRun(book.id, reading.conversationId, 'pause'); }
+    catch (error) { setToast(error instanceof Error ? error.message : '暂停主线失败，请稍后重试。'); }
+  }
+
+  async function resumeMainRun() {
+    if (!book) return;
+    try { await controlMainRun(book.id, reading.conversationId, 'resume'); }
+    catch (error) { setToast(error instanceof Error ? error.message : '继续主线失败，请稍后重试。'); }
+  }
+
+  async function editQueuedItem(id: string, prompt: string): Promise<boolean> {
+    if (!book) return false;
+    try { await editMainQueueItem(book.id, reading.conversationId, id, prompt); return true; }
+    catch (error) { setToast(error instanceof Error ? error.message : '修改待发送消息失败。'); return false; }
+  }
+
+  async function removeQueuedItem(id: string) {
+    if (!book) return;
+    try { await removeMainQueueItem(book.id, reading.conversationId, id); }
+    catch (error) { setToast(error instanceof Error ? error.message : '删除待发送消息失败。'); }
+  }
+
+  async function moveQueuedItem(id: string, toIndex: number) {
+    if (!book) return;
+    try { await moveMainQueueItem(book.id, reading.conversationId, id, toIndex); }
+    catch (error) { setToast(error instanceof Error ? error.message : '调整队列顺序失败。'); }
+  }
+
+  async function loadQueuePrompt(id: string): Promise<string> {
+    if (!book) throw new Error('请先打开一本教材。');
+    const result = await getMainQueuePrompt(book.id, reading.conversationId, id);
+    return result.prompt;
   }
 
   // 图片导入练习：只转录用户提供的题目，不按知识点另行出题，也不带入当前资料或选文。
@@ -386,7 +567,8 @@ export default function App() {
 
   // 原地重新生成某条回答：复用当时保存的请求快照，替换这条 assistant 消息的内容。
   async function regenerateAnswer(assistantId: string) {
-    if (!book || busy || workspace.switching || conversationChanging.current) return;
+    if (!book || busy || workspace.switching || conversationChanging.current || queueDispatching.current) return;
+    stopRequested.current = false;
     const index = messages.findIndex(message => message.id === assistantId);
     if (index < 0) return;
     const target = messages[index];
@@ -437,6 +619,7 @@ export default function App() {
       ...(requestedArtifact ? { artifactId: requestedArtifact.id } : {}),
     };
     const abort = new AbortController(); controller.current = abort; setBusy(true); setMobileView('copilot');
+    let completedNormally = false;
     setMessages(current => current.map(message => message.id === target.id
       ? { ...message, content: '', thinking: undefined, artifacts: undefined, status: 'running', startedAt: Date.now(), progress: '正在重新生成…', request: nextSnapshot }
       : message));
@@ -453,7 +636,7 @@ export default function App() {
           const artifact = event.artifact;
           setArtifacts(current => [...current.filter(item => item.id !== artifact.id), artifact]); openArtifact(artifact);
         }
-        if (event.type === 'done') setToast('这条回答已重新生成。');
+        if (event.type === 'done') { completedNormally = true; setToast('这条回答已重新生成。'); }
         setMessages(current => current.map(message => {
           if (message.id !== target.id) return message;
           if (event.type === 'progress') return { ...message, progress: event.message };
@@ -461,13 +644,16 @@ export default function App() {
           if (event.type === 'thinking') return { ...message, thinking: (message.thinking || '') + event.content };
           if (event.type === 'artifact') return { ...message, artifacts: [...(message.artifacts || []).filter(item => item.id !== event.artifact.id), event.artifact] };
           if (event.type === 'done') return { ...message, status: 'done', progress: undefined };
+          if (event.type === 'stopped') return { ...message, status: 'stopped', progress: event.message || '已停止。' };
           if (event.type === 'error') return { ...message, status: 'error', progress: event.message };
           return message;
         }));
       }, abort.signal);
     } catch (error) {
-      if (!abort.signal.aborted && controller.current === abort) setMessages(current => current.map(message => message.id === target.id ? { ...message, status: 'error', progress: error instanceof Error ? error.message : '学习工具暂时无法连接。' } : message));
+      if (abort.signal.aborted) setMessages(current => current.map(message => message.id === target.id && message.status === 'running' ? { ...message, status: 'stopped', progress: '已停止。' } : message));
+      else if (controller.current === abort) setMessages(current => current.map(message => message.id === target.id ? { ...message, status: 'error', progress: error instanceof Error ? error.message : '学习工具暂时无法连接。' } : message));
     } finally { if (controller.current === abort) { controller.current = null; setBusy(false); } }
+    if (completedNormally && !stopRequested.current) await drainMainQueue();
   }
 
   // 旁支对话：沿用主线当前范围/选文/资料/图片与历史，固定为自由问答，结果只留在 btw state 里。
@@ -543,7 +729,9 @@ export default function App() {
           if (event.type === 'progress') return { ...current, progress: event.message };
           if (event.type === 'text') return { ...current, content: current.content + event.content, progress: undefined };
           if (event.type === 'thinking') return { ...current, thinking: current.thinking + event.content };
+          if (event.type === 'action') return { ...current, progress: '动作已执行，正在整理回答…', actions: [...(current.actions || []), { id: crypto.randomUUID(), action: event.action, label: event.label, status: event.status, summary: event.summary, at: Date.now() }].slice(-8) };
           if (event.type === 'done') return { ...current, status: 'done', progress: undefined };
+          if (event.type === 'stopped') return { ...current, status: 'stopped', progress: event.message || '已停止。' };
           if (event.type === 'error') return { ...current, status: 'error', progress: event.message };
           // artifact 事件在旁支里同样被忽略：旁支不产出主线资料。
           return current;
@@ -598,6 +786,12 @@ export default function App() {
       if (request === themeRequest.current) setThemePreview(null);
     });
   }, [workspace.savePreferences]);
+
+  const activeMainRun = mainRunSnapshot?.run;
+  const latestControlActivity = activeMainRun
+    ? mainRunSnapshot?.activities.filter(activity => ['pause', 'resume', 'stop', 'queue.add', 'queue.edit', 'queue.remove', 'queue.move', 'queue.claim'].includes(activity.action) && activity.at >= activeMainRun.startedAt).at(-1)
+    : undefined;
+  const mainControlNotice = latestControlActivity?.actor === 'btw' ? latestControlActivity.text : '';
 
   return <div className={`app-shell ${outlineOpen ? '' : 'outline-closed'}${paneFocus ? ` focus-${paneFocus}` : ''}`}>
     <header className="app-header">
@@ -660,7 +854,7 @@ export default function App() {
         </> : <div className="boot-state">{bootError ? <><BookOpen size={36} /><h2>先打开一本教材</h2><p>{bootError}</p><button className="primary-button" onClick={() => fileInput.current?.click()}><Upload size={16} />导入 PDF</button></> : <><LoaderCircle className="spin" size={28} /><p>正在准备你的课程空间…</p></>}</div>}
       </main>
 
-      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); setPaneFocus(current => current === 'copilot' ? null : current); }} onShowReferences={() => { selectReadingTab('references'); setContextArtifactId(null); setMobileView('reader'); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || workspace.switching || moving} running={agentBusy} images={promptImages} onAddImage={addPromptImage} onRemoveImage={removePromptImage} thinkingLevel={thinkingLevel} onThinkingLevel={setThinkingLevel} model={agentStatus?.config.model || ''} models={agentStatus?.models || []} onModelChange={changeModel} btw={btw} btwBusy={btwBusy} onBtw={(prompt, context) => void runBtw(prompt, context)} onCloseBtw={() => { btwController.current?.abort(); btwController.current = null; setBtwBusy(false); setBtw(null); }} onSend={(id, prompt, scope, detail, template, range, images) => void sendSkill(id, prompt, scope, detail, template, undefined, range, images, { consumeComposerImages: true })} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onRegenerate={id => void regenerateAnswer(id)} onSettings={() => setShowSettings(true)} copilotFocused={paneFocus === 'copilot'} onToggleCopilotFocus={() => setPaneFocus(current => current === 'copilot' ? null : 'copilot')} />}
+      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); setPaneFocus(current => current === 'copilot' ? null : current); }} onShowReferences={() => { selectReadingTab('references'); setContextArtifactId(null); setMobileView('reader'); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || queueBusy || workspace.switching || moving} running={agentBusy} images={promptImages} onAddImage={addPromptImage} onRemoveImage={removePromptImage} thinkingLevel={thinkingLevel} onThinkingLevel={setThinkingLevel} model={agentStatus?.config.model || ''} models={agentStatus?.models || []} onModelChange={changeModel} btw={btw} btwBusy={btwBusy} onBtw={(prompt, context) => void runBtw(prompt, context)} onCloseBtw={() => { btwController.current?.abort(); btwController.current = null; setBtwBusy(false); setBtw(null); }} onSend={(id, prompt, scope, detail, template, range, images) => void sendSkill(id, prompt, scope, detail, template, undefined, range, images, { consumeComposerImages: true })} onQueue={(id, prompt, scope, detail, template, range, images) => queueSkill(id, prompt, scope, detail, template, undefined, range, images, { consumeComposerImages: true })} mainQueue={mainRunSnapshot?.queue || []} mainStatus={mainRunSnapshot?.status || 'idle'} mainControlNotice={mainControlNotice} queueOpsBusy={queueBusy || workspace.switching || moving} onPause={pauseMainRun} onResume={resumeMainRun} onContinueQueue={() => void drainMainQueue({ manual: true })} onLoadQueuePrompt={loadQueuePrompt} onEditQueue={editQueuedItem} onRemoveQueue={id => void removeQueuedItem(id)} onMoveQueue={(id, toIndex) => void moveQueuedItem(id, toIndex)} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onRegenerate={id => void regenerateAnswer(id)} onSettings={() => setShowSettings(true)} copilotFocused={paneFocus === 'copilot'} onToggleCopilotFocus={() => setPaneFocus(current => current === 'copilot' ? null : 'copilot')} />}
     </div>
 
     <dialog className="settings-dialog" ref={settingsDialog} onCancel={() => setShowSettings(false)} onClick={event => { if (event.target === event.currentTarget) setShowSettings(false); }}>

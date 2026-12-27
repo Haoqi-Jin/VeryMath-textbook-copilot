@@ -1364,6 +1364,42 @@ textarea {
    color: #b3261e
 }
 
+.btw-card-actions {
+   display: flex;
+   flex-direction: column;
+   gap: 5px;
+   margin-top: 8px
+}
+
+.btw-card-action {
+   display: flex;
+   align-items: flex-start;
+   gap: 6px;
+   padding: 5px 8px;
+   border: 1px solid var(--accent-border);
+   border-radius: 6px;
+   background: var(--surface);
+   color: var(--text-secondary);
+   font-size: 11px;
+   line-height: 1.45
+}
+
+.btw-card-action strong {
+   flex: 0 0 auto;
+   color: var(--text);
+   font-weight: 600
+}
+
+.btw-card-action span {
+   min-width: 0;
+   overflow-wrap: anywhere
+}
+
+.btw-card-action.is-error {
+   border-color: #e3b6be;
+   background: #fdf1f2
+}
+
 .composer {
    position: relative;
    border: 1px solid var(--border-strong);
@@ -1530,7 +1566,7 @@ textarea {
    font-size: 11px
 }
 
-/* 本轮任务运行时输入框保持可写：用柔和提示说明"已暂存"，不灰掉也不丢内容。 */
+/* 本轮任务运行时输入框保持可写：按 Enter 会加入可见的待发送队列，不灰掉也不丢内容。 */
 .composer textarea.is-queued {
    color: var(--text-primary)
 }
@@ -1544,6 +1580,281 @@ textarea {
    color: var(--text-secondary);
    font-size: 11px;
    line-height: 1.5
+}
+
+.composer-queue-note.is-control {
+   margin: 0 0 6px;
+   border-left-color: var(--accent);
+   color: var(--text)
+}
+
+.run-control-button {
+   display: flex;
+   align-items: center;
+   justify-content: center;
+   width: 31px;
+   height: 31px;
+   border: 1px solid var(--border);
+   border-radius: 7px;
+   background: var(--surface-muted);
+   color: var(--text-secondary);
+   cursor: pointer
+}
+
+.run-control-button:hover:not(:disabled) {
+   border-color: var(--accent-border);
+   color: var(--accent)
+}
+
+.run-control-button:disabled {
+   opacity: .5;
+   cursor: default
+}
+
+.main-queue {
+   margin: 0 0 8px;
+   border: 1px solid var(--border);
+   border-radius: 9px;
+   background: var(--surface-subtle, var(--surface-muted));
+   overflow: hidden
+}
+
+.main-queue-head {
+   display: flex;
+   align-items: center;
+   flex-wrap: wrap;
+   gap: 6px;
+   padding: 6px 9px;
+   border-bottom: 1px solid var(--border)
+}
+
+.main-queue-title {
+   display: inline-flex;
+   align-items: center;
+   gap: 4px;
+   color: var(--text);
+   font-size: 11px;
+   font-weight: 600
+}
+
+.main-queue-title b {
+   color: var(--accent);
+   font-weight: 600
+}
+
+.main-queue-hint {
+   flex: 1 1 auto;
+   min-width: 0;
+   color: var(--muted);
+   font-size: 10px;
+   line-height: 1.45
+}
+
+.main-queue-continue {
+   display: inline-flex;
+   align-items: center;
+   gap: 4px;
+   flex: 0 0 auto;
+   padding: 3px 7px;
+   border: 1px solid var(--accent-border);
+   border-radius: 6px;
+   background: var(--surface);
+   color: var(--accent);
+   font: inherit;
+   font-size: 10px;
+   cursor: pointer
+}
+
+.main-queue-continue:disabled {
+   opacity: .55;
+   cursor: default
+}
+
+.main-queue-error {
+   padding: 5px 9px;
+   border-bottom: 1px solid var(--border);
+   background: #fdf1f2;
+   color: var(--danger);
+   font-size: 10px;
+   line-height: 1.45
+}
+
+.main-queue-list {
+   display: flex;
+   flex-direction: column;
+   gap: 0;
+   margin: 0;
+   padding: 0;
+   list-style: none;
+   max-height: 34vh;
+   overflow-y: auto
+}
+
+.main-queue-item {
+   padding: 7px 9px;
+   border-bottom: 1px solid var(--border)
+}
+
+.main-queue-item:last-child {
+   border-bottom: 0
+}
+
+.main-queue-item.is-editing {
+   background: var(--surface)
+}
+
+.main-queue-meta {
+   display: flex;
+   align-items: center;
+   flex-wrap: wrap;
+   gap: 5px;
+   min-width: 0;
+   color: var(--muted);
+   font-size: 10px;
+   line-height: 1.4
+}
+
+.queue-source {
+   flex: 0 0 auto;
+   padding: 1px 5px;
+   border-radius: 4px;
+   background: var(--surface-muted);
+   color: var(--text-secondary);
+   font-size: 10px;
+   line-height: 1.5
+}
+
+.queue-source.is-btw {
+   background: var(--accent-soft);
+   color: var(--accent)
+}
+
+.main-queue-order {
+   flex: 0 0 auto;
+   color: var(--muted);
+   font-variant-numeric: tabular-nums
+}
+
+.main-queue-context {
+   flex: 1 1 160px;
+   min-width: 0;
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap
+}
+
+.main-queue-edited {
+   flex: 0 0 auto;
+   padding: 0 4px;
+   border: 1px solid var(--border);
+   border-radius: 4px;
+   background: var(--surface)
+}
+
+.main-queue-time {
+   display: inline-flex;
+   align-items: center;
+   gap: 2px;
+   flex: 0 0 auto;
+   font-variant-numeric: tabular-nums
+}
+
+.main-queue-prompt {
+   margin: 5px 0 0;
+   color: var(--text);
+   font-size: 12px;
+   line-height: 1.55;
+   white-space: pre-wrap;
+   overflow-wrap: anywhere
+}
+
+.main-queue-actions {
+   display: flex;
+   align-items: center;
+   flex-wrap: wrap;
+   gap: 5px;
+   margin-top: 5px
+}
+
+.main-queue-actions button,
+.main-queue-editor-actions button {
+   display: inline-flex;
+   align-items: center;
+   gap: 3px;
+   padding: 2px 6px;
+   border: 1px solid var(--border);
+   border-radius: 5px;
+   background: var(--surface);
+   color: var(--text-secondary);
+   font: inherit;
+   font-size: 10px;
+   line-height: 1.5;
+   cursor: pointer
+}
+
+.main-queue-actions button:hover:not(:disabled),
+.main-queue-editor-actions button:hover:not(:disabled) {
+   border-color: var(--accent-border);
+   color: var(--accent)
+}
+
+.main-queue-actions button:disabled,
+.main-queue-editor-actions button:disabled {
+   opacity: .45;
+   cursor: default
+}
+
+.main-queue-actions button.is-danger:hover:not(:disabled) {
+   border-color: #e3b6be;
+   color: var(--danger)
+}
+
+.main-queue-editor {
+   margin-top: 5px
+}
+
+.main-queue-editor textarea {
+   width: 100%;
+   box-sizing: border-box;
+   resize: vertical;
+   padding: 6px 7px;
+   border: 1px solid var(--border);
+   border-radius: 6px;
+   background: var(--surface);
+   color: var(--text);
+   font: inherit;
+   font-size: 12px;
+   line-height: 1.55
+}
+
+.main-queue-editor-actions {
+   display: flex;
+   gap: 5px;
+   margin-top: 5px
+}
+
+.main-queue-editor-actions button.primary {
+   border-color: var(--accent-border);
+   color: var(--accent)
+}
+
+.message-source {
+   display: inline-flex;
+   align-items: center;
+   margin-bottom: 6px;
+   padding: 1px 6px;
+   border: 1px solid var(--border);
+   border-radius: 4px;
+   background: var(--surface);
+   color: var(--text-secondary);
+   font-size: 10px;
+   line-height: 1.5
+}
+
+.message-source.is-btw {
+   border-color: var(--accent-border);
+   background: var(--accent-soft);
+   color: var(--accent)
 }
 
 .composer-bottom {

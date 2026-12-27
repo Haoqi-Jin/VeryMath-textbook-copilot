@@ -1,10 +1,11 @@
-// 旁支可以使用的只读主线工具。
-// 写文件、执行命令、改资料库和联网工具不在这里注册；旁支只能用这些读取主线可见状态。
+// 旁支可以使用的窄工具：读取主线可见状态，以及在用户明确要求时控制主线。
+// 写文件、执行命令、改资料库和联网工具不在这里注册。
 import { readFile } from 'node:fs/promises';
 import { Type } from 'typebox';
 import { defineTool } from '@earendil-works/pi-coding-agent';
 import { readAndFormatMainContext } from './btw-context.mjs';
 import { getCourseReferences, listArtifacts, resolveCourseFile } from './course-store.mjs';
+import { mainRunHub } from './main-run-hub.mjs';
 
 function textResult(text, details = {}) {
   return { content: [{ type: 'text', text }], details };
@@ -18,7 +19,7 @@ function errorResult(prefix, error) {
   };
 }
 
-export function createBtwTools({ courseId, conversationId, referenceIds = [] }) {
+export function createBtwTools({ courseId, conversationId, referenceIds = [], availableSkillIds = [] }) {
   const mainStatusTool = defineTool({
     name: 'main_status',
     label: '查看主线实况',
@@ -124,7 +125,147 @@ export function createBtwTools({ courseId, conversationId, referenceIds = [] }) 
     },
   });
 
-  return [mainStatusTool, readArtifactTool, readReferenceTool];
+  const skillHint = availableSkillIds.length ? `可选 skillId：${availableSkillIds.join('、')}；不传则沿用主线当前操作。` : '不传 skillId 则沿用主线当前操作。';
+
+  const queueAddTool = defineTool({
+    name: 'main_queue_add',
+    label: '排入主线队列',
+    description: '把一条新消息排入主线的待发送队列。主线当前任务正常结束后，主窗口会按顺序发送。'
+      + '只有用户明确要求你安排下一步，或用户同意你的建议时才调用；不要自行排入。'
+      + '每条消息会保留当前主线的范围、页码、选文和资料上下文；旁支排入的消息不带图片。'
+      + `如果用户要求产出课件、题目等主线工具任务，可选择对应的 skillId。${skillHint}`,
+    parameters: Type.Object({
+      prompt: Type.String({ description: '要排入主线的完整消息，写成用户会对主线说的话' }),
+      skillId: Type.Optional(Type.String({ description: '可选：主线要执行的操作 id；不传沿用当前操作' })),
+    }),
+    execute: async (_toolCallId, params) => {
+      try {
+        const template = mainRunHub.getQueueRequestTemplate(courseId, conversationId);
+        const skillId = params.skillId?.trim();
+        if (skillId && !availableSkillIds.includes(skillId)) {
+          return errorResult('排入主线失败', new Error(`主线当前不能使用操作 ${skillId}。${skillHint}`));
+        }
+        const request = { ...template, ...(skillId ? { skillId } : {}) };
+        const item = mainRunHub.addQueueItem({
+          courseId, conversationId, actor: 'btw',
+          item: { prompt: params.prompt, request },
+        });
+        const snapshot = mainRunHub.snapshot(courseId, conversationId);
+        const index = snapshot.queue.findIndex(entry => entry.id === item.id);
+        return textResult(`已排入主线队列${index >= 0 ? `，排在第 ${index + 1} 位` : ''}：“${item.prompt.slice(0, 80)}”。`
+          + '等主线当前任务正常结束后会按顺序处理；如果主线停止或出错，需要用户决定是否继续。',
+        { id: item.id, index: index >= 0 ? index : undefined, source: 'btw', contextSummary: item.contextSummary });
+      } catch (error) {
+        return errorResult('排入主线失败', error);
+      }
+    },
+  });
+
+  const queueEditTool = defineTool({
+    name: 'main_queue_edit',
+    label: '修改旁支排队消息',
+    description: '修改一条由旁支自己排入主线的待发送消息。不能修改用户自己排入的消息；'
+      + '用户明确要求你改写自己排入的消息时才调用。需要 id，可从 main_status 的队列列表或 main_queue_add 的结果中获得。',
+    parameters: Type.Object({
+      id: Type.String({ description: '待发送消息的 id' }),
+      prompt: Type.String({ description: '修改后的完整消息' }),
+    }),
+    execute: async (_toolCallId, params) => {
+      try {
+        const item = mainRunHub.updateQueueItem({ courseId, conversationId, id: params.id, prompt: params.prompt, actor: 'btw' });
+        return textResult(`已修改旁支排入的消息，现为：“${item.prompt.slice(0, 100)}”。`, { id: item.id });
+      } catch (error) {
+        return errorResult('修改队列失败', error);
+      }
+    },
+  });
+
+  const queueRemoveTool = defineTool({
+    name: 'main_queue_remove',
+    label: '撤回旁支排队消息',
+    description: '撤回一条由旁支自己排入主线的待发送消息。不能删除用户自己排入的消息。需要 id；用户明确要求撤回时才调用。',
+    parameters: Type.Object({
+      id: Type.String({ description: '要撤回的待发送消息 id' }),
+    }),
+    execute: async (_toolCallId, params) => {
+      try {
+        const item = mainRunHub.removeQueueItem({ courseId, conversationId, id: params.id, actor: 'btw' });
+        return textResult(`已撤回旁支排入的消息：“${item.prompt.slice(0, 100)}”。`, { id: item.id });
+      } catch (error) {
+        return errorResult('撤回队列消息失败', error);
+      }
+    },
+  });
+
+  const queueMoveTool = defineTool({
+    name: 'main_queue_move',
+    label: '调整主线队列顺序',
+    description: '调整一条待发送消息在主线队列中的位置。只有用户明确要求你重排（例如“把旁支那条移到最前面”）时才调用；'
+      + '不得因为自己觉得更合适就移动队列。可以移动用户或旁支排入的项，但不改内容。',
+    parameters: Type.Object({
+      id: Type.String({ description: '待发送消息的 id' }),
+      position: Type.Number({ description: '新的位置，从 1 开始（1 表示最前面）' }),
+    }),
+    execute: async (_toolCallId, params) => {
+      try {
+        const toIndex = Math.max(0, Math.floor(Number(params.position)) - 1);
+        const item = mainRunHub.moveQueueItem({ courseId, conversationId, id: params.id, toIndex, actor: 'btw' });
+        return textResult(`已把“${item.prompt.slice(0, 80)}”调整到第 ${toIndex + 1} 位。`, { id: item.id, position: toIndex + 1 });
+      } catch (error) {
+        return errorResult('调整队列顺序失败', error);
+      }
+    },
+  });
+
+  const pauseTool = defineTool({
+    name: 'main_pause',
+    label: '暂停主线',
+    description: '请求主线在当前助手步骤结束后暂停。不会打断正在进行的模型输出或工具调用；'
+      + '只有用户明确要求暂停时才调用。暂停到安全点前会显示“将在下一步开始前暂停”。',
+    parameters: Type.Object({}),
+    execute: async () => {
+      try {
+        mainRunHub.requestPause(courseId, conversationId, 'btw');
+        const status = mainRunHub.snapshot(courseId, conversationId).status;
+        return textResult('已请求暂停主线；当前步骤结束后会停在安全点。', { status });
+      } catch (error) {
+        return errorResult('暂停主线失败', error);
+      }
+    },
+  });
+
+  const resumeTool = defineTool({
+    name: 'main_resume',
+    label: '继续主线',
+    description: '让暂停中的主线从同一个会话继续执行。只有用户明确要求继续时才调用；主线没有暂停时不要调用。',
+    parameters: Type.Object({}),
+    execute: async () => {
+      try {
+        mainRunHub.resume(courseId, conversationId, 'btw');
+        return textResult('已让主线继续执行。', { status: 'running' });
+      } catch (error) {
+        return errorResult('继续主线失败', error);
+      }
+    },
+  });
+
+  const stopTool = defineTool({
+    name: 'main_stop',
+    label: '停止主线',
+    description: '立即中止当前主线任务。这会中断正在进行的模型输出或工具调用，停止后不会自动继续队列。'
+      + '只有用户明确说“停止主线”或明确同意停止时才调用；用户只是询问是否应该停止、或问会发生什么时，不要执行。',
+    parameters: Type.Object({}),
+    execute: async () => {
+      try {
+        mainRunHub.stop(courseId, conversationId, 'btw');
+        return textResult('已立即停止主线；未发送的队列会保留，是否继续由用户决定。', { status: 'stopping' });
+      } catch (error) {
+        return errorResult('停止主线失败', error);
+      }
+    },
+  });
+
+  return [mainStatusTool, readArtifactTool, readReferenceTool, queueAddTool, queueEditTool, queueRemoveTool, queueMoveTool, pauseTool, resumeTool, stopTool];
 }
 
 // 供 pi-agent 判断旁支应加载哪些只读教材工具。

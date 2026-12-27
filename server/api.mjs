@@ -165,7 +165,7 @@ async function runAgent(req, res, request, skills) {
       outputUrl: (filename) => outputUrl(request.book.id, filename),
     })) {
       let event = rawEvent;
-      if (!event || !['progress', 'text', 'thinking', 'artifact', 'done', 'error'].includes(event.type)) {
+      if (!event || !['progress', 'text', 'thinking', 'artifact', 'action', 'done', 'error'].includes(event.type)) {
         throw new Error('Coding Agent 返回了无法识别的内容。');
       }
       if (event.type === 'done') {
@@ -203,8 +203,12 @@ async function runAgent(req, res, request, skills) {
       res.write(`${JSON.stringify({ type: 'error', message: `Coding Agent 执行失败：${reason}` })}\n`);
     }
   } finally {
-    if (controller.signal.aborted) finish('stopped');
-    else if (!finished) finish(endType === 'error' ? 'error' : endType === 'done' ? 'completed' : 'error', endError);
+    if (controller.signal.aborted && !finished) {
+      finish('stopped');
+      if (!res.destroyed && !res.writableEnded) {
+        try { res.write(`${JSON.stringify({ type: 'stopped', message: request.branch ? '旁支回答已停止。' : '主线已停止。' })}\n`); } catch { /* 连接已断开时无需再写 */ }
+      }
+    } else if (!finished) finish(endType === 'error' ? 'error' : endType === 'done' ? 'completed' : 'error', endError);
     saveGeneratedArtifact?.dispose();
     req.off('aborted', stop);
     res.off('close', stop);
@@ -218,6 +222,20 @@ function mainRunBinding(req) {
   const conversationId = search.get('conversationId') || '';
   if (!courseId || !conversationId) throw new HttpError(400, '缺少教材或对话标识。');
   return { courseId, conversationId };
+}
+
+function mainRunBody(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)
+    || typeof body.courseId !== 'string' || !body.courseId || typeof body.conversationId !== 'string' || !body.conversationId) {
+    throw new HttpError(400, '缺少教材或对话标识。');
+  }
+  return { courseId: body.courseId, conversationId: body.conversationId };
+}
+
+async function readJsonBody(req, limit = 1024 * 1024) {
+  if (req.method !== 'POST') throw new HttpError(405, '此地址只支持 POST。');
+  if (!req.headers['content-type']?.includes('application/json')) throw new HttpError(415, '请以 JSON 格式发送请求。');
+  return readBody(req, limit);
 }
 
 // 主线实况用 SSE 只推送“完整快照 + 递增 sequence”，不镜像模型正文的每个 token。
@@ -320,6 +338,71 @@ async function handleApi(req, res, next) {
     if (req.method !== 'GET') throw new HttpError(405, '主真实况只支持 GET。');
     const { courseId, conversationId } = mainRunBinding(req);
     return sendJson(res, 200, mainRunHub.snapshot(courseId, conversationId));
+  }
+  if (pathname === '/api/main-run/queue/item') {
+    if (req.method !== 'GET') throw new HttpError(405, '待发消息查询只支持 GET。');
+    const { courseId, conversationId } = mainRunBinding(req);
+    const id = new URL(req.url || '/', 'http://localhost').searchParams.get('id') || '';
+    const item = mainRunHub.getQueueItem(courseId, conversationId, id);
+    return sendJson(res, 200, { id: item.id, source: item.source, prompt: item.prompt, contextSummary: item.contextSummary, edited: Boolean(item.edited) });
+  }
+  if (pathname === '/api/main-run/control') {
+    const body = await readJsonBody(req);
+    const { courseId, conversationId } = mainRunBody(body);
+    if (!['pause', 'resume', 'stop'].includes(body.action)) throw new HttpError(400, '未知的主线控制命令。');
+    const actor = body.actor === 'btw' ? 'btw' : 'user';
+    if (body.action === 'pause') mainRunHub.requestPause(courseId, conversationId, actor);
+    else if (body.action === 'resume') mainRunHub.resume(courseId, conversationId, actor);
+    else mainRunHub.stop(courseId, conversationId, actor);
+    return sendJson(res, 200, mainRunHub.snapshot(courseId, conversationId));
+  }
+  if (pathname === '/api/main-run/queue/add') {
+    const body = await readJsonBody(req, 6 * 1024 * 1024);
+    const { courseId, conversationId } = mainRunBody(body);
+    const item = body.item;
+    if (!item || typeof item !== 'object' || Array.isArray(item) || !item.request || typeof item.request !== 'object' || Array.isArray(item.request)) {
+      throw new HttpError(400, '待发消息缺少内容或上下文。');
+    }
+    if (item.request.branch) throw new HttpError(400, '旁支对话不能直接排入主线队列。');
+    const prompt = String(item.prompt ?? item.request.prompt ?? '').trim();
+    if (!prompt) throw new HttpError(400, '待发消息不能为空。');
+    const { branch: _branch, ...requestRest } = item.request;
+    const request = { ...requestRest, prompt, conversationId, history: [] };
+    checkRequest(request);
+    if (request.book.id !== courseId) throw new HttpError(400, '待发消息的教材与当前课程不一致。');
+    const status = mainRunHub.snapshot(courseId, conversationId).status;
+    if (!['running', 'pausing', 'paused'].includes(status)) {
+      throw new HttpError(409, '主线当前没有运行中的任务，不能排入待发送队列。');
+    }
+    mainRunHub.addQueueItem({
+      courseId, conversationId, actor: body.source === 'btw' ? 'btw' : 'user',
+      item: { prompt, request },
+    });
+    return sendJson(res, 200, mainRunHub.snapshot(courseId, conversationId));
+  }
+  if (pathname === '/api/main-run/queue/edit') {
+    const body = await readJsonBody(req);
+    const { courseId, conversationId } = mainRunBody(body);
+    mainRunHub.updateQueueItem({ courseId, conversationId, id: String(body.id || ''), prompt: body.prompt, actor: 'user' });
+    return sendJson(res, 200, mainRunHub.snapshot(courseId, conversationId));
+  }
+  if (pathname === '/api/main-run/queue/remove') {
+    const body = await readJsonBody(req);
+    const { courseId, conversationId } = mainRunBody(body);
+    mainRunHub.removeQueueItem({ courseId, conversationId, id: String(body.id || ''), actor: 'user' });
+    return sendJson(res, 200, mainRunHub.snapshot(courseId, conversationId));
+  }
+  if (pathname === '/api/main-run/queue/move') {
+    const body = await readJsonBody(req);
+    const { courseId, conversationId } = mainRunBody(body);
+    if (!Number.isInteger(body.toIndex)) throw new HttpError(400, '请指定要移动到的新位置。');
+    mainRunHub.moveQueueItem({ courseId, conversationId, id: String(body.id || ''), toIndex: body.toIndex, actor: 'user' });
+    return sendJson(res, 200, mainRunHub.snapshot(courseId, conversationId));
+  }
+  if (pathname === '/api/main-run/queue/claim') {
+    const body = await readJsonBody(req);
+    const { courseId, conversationId } = mainRunBody(body);
+    return sendJson(res, 200, { item: mainRunHub.claimNextQueueItem({ courseId, conversationId }) });
   }
   const assetMatch = /^\/api\/pdf-assets\/(cmaps|standard_fonts|wasm)\/([^/]+)$/.exec(pathname);
   if (assetMatch) return servePdfAsset(req, res, assetMatch[1], assetMatch[2]);

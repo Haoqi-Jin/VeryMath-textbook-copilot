@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { SkillRequest } from './types';
 
 // 与 server/main-run-hub.mjs 的 SSE 快照保持一致的最小前端类型。
 export type MainRunStatus = 'idle' | 'running' | 'pausing' | 'paused' | 'stopping' | 'completed' | 'stopped' | 'error';
@@ -28,8 +29,15 @@ export interface MainRunQueueItem {
   updatedAt: number;
   contextSummary: string;
   skillId: string;
+  promptLength: number;
   edited: boolean;
 }
+
+export interface ClaimedMainQueueItem extends MainRunQueueItem {
+  request: SkillRequest;
+}
+
+export type MainRunControlAction = 'pause' | 'resume' | 'stop';
 
 export interface MainRunActivity {
   id: string;
@@ -116,4 +124,65 @@ export function liveLabel(status: MainRunStatus): string {
 export function elapsedLabel(startedAt: number, endedAt: number | null | undefined, now: number): string {
   const seconds = Math.max(0, Math.floor(((endedAt || now) - startedAt) / 1000));
   return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+}
+
+export class MainRunApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'MainRunApiError';
+    this.status = status;
+  }
+}
+
+async function mainRunRequest<T>(path: string, init?: RequestInit, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(path, { ...init, signal });
+  if (!response.ok) {
+    let message = `请求失败（${response.status}），请稍后重试。`;
+    try {
+      const body = await response.json() as { error?: string };
+      if (body?.error) message = body.error;
+    } catch { /* 保留通用错误 */ }
+    throw new MainRunApiError(message, response.status);
+  }
+  return response.json() as Promise<T>;
+}
+
+function postMainRun<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  return mainRunRequest<T>(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }, signal);
+}
+
+export function controlMainRun(courseId: string, conversationId: string, action: MainRunControlAction, actor: 'user' | 'btw' = 'user', signal?: AbortSignal): Promise<MainRunSnapshot> {
+  return postMainRun<MainRunSnapshot>('/api/main-run/control', { courseId, conversationId, action, actor }, signal);
+}
+
+export function addMainQueueItem(courseId: string, conversationId: string, request: SkillRequest, signal?: AbortSignal): Promise<MainRunSnapshot> {
+  return postMainRun<MainRunSnapshot>('/api/main-run/queue/add', {
+    courseId, conversationId, item: { prompt: request.prompt, request },
+  }, signal);
+}
+
+export function editMainQueueItem(courseId: string, conversationId: string, id: string, prompt: string): Promise<MainRunSnapshot> {
+  return postMainRun<MainRunSnapshot>('/api/main-run/queue/edit', { courseId, conversationId, id, prompt });
+}
+
+export function removeMainQueueItem(courseId: string, conversationId: string, id: string): Promise<MainRunSnapshot> {
+  return postMainRun<MainRunSnapshot>('/api/main-run/queue/remove', { courseId, conversationId, id });
+}
+
+export function moveMainQueueItem(courseId: string, conversationId: string, id: string, toIndex: number): Promise<MainRunSnapshot> {
+  return postMainRun<MainRunSnapshot>('/api/main-run/queue/move', { courseId, conversationId, id, toIndex });
+}
+
+export function claimNextMainQueueItem(courseId: string, conversationId: string, signal?: AbortSignal): Promise<{ item: ClaimedMainQueueItem | null }> {
+  return postMainRun<{ item: ClaimedMainQueueItem | null }>('/api/main-run/queue/claim', { courseId, conversationId }, signal);
+}
+
+export function getMainQueuePrompt(courseId: string, conversationId: string, id: string, signal?: AbortSignal): Promise<{ id: string; prompt: string }> {
+  const query = new URLSearchParams({ courseId, conversationId, id });
+  return mainRunRequest<{ id: string; prompt: string }>(`/api/main-run/queue/item?${query}`, { method: 'GET' }, signal);
 }

@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { AlertCircle, ArrowUp, Brain, Check, ChevronDown, ChevronRight, FileText, LoaderCircle, Plus, Quote, Sparkles, Square, X } from 'lucide-react';
+import { AlertCircle, ArrowUp, Brain, Check, ChevronDown, ChevronRight, FileText, LoaderCircle, Pause, Play, Plus, Quote, Sparkles, Square, X } from 'lucide-react';
 import type { CourseReference, Message, PromptImage, Scope, SkillRequest } from '../lib/types';
 import { runSkill } from '../lib/skill-client';
 import { listReferences } from '../lib/storage';
 import { takeBtwSeed, type BtwSeed } from '../lib/btw-session';
 import { promptImageUrl } from '../lib/image-attachments';
-import { useMainRunHub, liveLabel, elapsedLabel } from '../lib/main-run';
+import { useMainRunHub, liveLabel, elapsedLabel, controlMainRun, type MainRunControlAction } from '../lib/main-run';
 import Markdown from './Markdown';
 import '../btw-window.css';
 
 type BranchMessage = Message & { images?: PromptImage[] };
+type BtwAction = { id: string; action: string; label: string; status: 'done' | 'error'; summary: string; at: number };
 
 const scopeLabels: Record<Scope, string> = {
   page: '当前页', section: '当前节', chapter: '当前章', selection: '选中文字',
@@ -40,6 +41,7 @@ function pageLabel(seed: BtwSeed) {
 export default function BtwWindow({ branchId }: { branchId: string }) {
   const [seed] = useState<BtwSeed | null>(() => takeBtwSeed(branchId));
   const [messages, setMessages] = useState<BranchMessage[]>([]);
+  const [actions, setActions] = useState<BtwAction[]>([]);
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
   // 旁支的资料选择是独立副本：可以在这里增减，只影响旁支后续请求，主窗口不变。
   const [referenceIds, setReferenceIds] = useState<string[]>(() => seed?.referenceIds ?? []);
@@ -54,6 +56,8 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
   const [busy, setBusy] = useState(false);
   const [liveOpen, setLiveOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [controlBusy, setControlBusy] = useState(false);
+  const [controlError, setControlError] = useState('');
   const { snapshot: mainRun, connected: mainRunConnected } = useMainRunHub(seed?.book.id, seed?.conversationId);
   const busyRef = useRef(false);
   const messagesRef = useRef<BranchMessage[]>([]);
@@ -173,7 +177,12 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
         ...message,
         content: message.content + `${message.content ? '\n\n' : ''}> 旁支对话不保存学习资料「${event.artifact.title}」。如需保存，请在主窗口对应工具中重新生成。`,
       }));
+      else if (event.type === 'action') {
+        setActions(current => [...current, { id: crypto.randomUUID(), action: event.action, label: event.label, status: event.status, summary: event.summary, at: Date.now() }].slice(-8));
+        patchAssistant(assistantId, message => ({ ...message, progress: '动作已执行，正在整理回答…' }));
+      }
       else if (event.type === 'done') patchAssistant(assistantId, message => ({ ...message, status: 'done', progress: undefined }));
+      else if (event.type === 'stopped') patchAssistant(assistantId, message => ({ ...message, status: 'stopped', progress: event.message || '已停止。' }));
       else if (event.type === 'error') patchAssistant(assistantId, message => ({ ...message, status: 'error', progress: event.message }));
     }, abort.signal).catch(error => {
       if (!abort.signal.aborted && controllerRef.current === abort) {
@@ -217,6 +226,19 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
     });
   }
 
+  async function controlMain(action: MainRunControlAction) {
+    if (!seed?.conversationId || controlBusy) return;
+    setControlBusy(true);
+    setControlError('');
+    try {
+      await controlMainRun(seed.book.id, seed.conversationId, action, 'btw');
+    } catch (error) {
+      setControlError(error instanceof Error ? error.message : '控制主线失败，请稍后重试。');
+    } finally {
+      setControlBusy(false);
+    }
+  }
+
   if (!seed) {
     return <div className="btw-window btw-window-invalid">
       <AlertCircle size={28} />
@@ -233,7 +255,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
   const hasReferenceControls = referenceOptions.length > 0 || referenceIds.length > 0;
   const canAddReferences = referenceLoaded && referenceItems.some(item => !referenceIds.includes(item.id));
   const liveActive = Boolean(mainRun?.run && ['running', 'pausing', 'paused', 'stopping'].includes(mainRun.run.status));
-  const liveElapsed = mainRun?.run ? elapsedLabel(mainRun.run.startedAt, mainRun.run.endedAt, now) : '';
+  const liveElapsed = mainRun?.run && mainRun.status !== 'paused' ? elapsedLabel(mainRun.run.startedAt, mainRun.run.endedAt, now) : '';
   const liveSummary = !seed.conversationId ? '未绑定主线对话'
     : !mainRun ? '正在连接主线…'
       : mainRun.otherConversationActive && !liveActive ? '主线正在另一个对话中运行'
@@ -300,6 +322,20 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
       {liveOpen && <div className="btw-live-drawer">
         {!mainRun ? <p className="btw-live-empty">{mainRunConnected ? '正在读取主线实况…' : '正在连接主线实况…'}</p> : <>
           {mainRun.otherConversationActive && <p className="btw-live-warning">主线当前正在另一个对话中运行；这个小窗绑定的是原来的对话。</p>}
+          {liveActive && <div className="btw-live-controls">
+            <div className="btw-live-section-title">主线控制</div>
+            <div className="btw-live-control-buttons">
+              {mainRun.status === 'running' && <button type="button" disabled={controlBusy} onClick={() => void controlMain('pause')} title="在当前助手步骤结束后暂停，不打断正在输出的内容"><Pause size={13} />当前步骤结束后暂停</button>}
+              {(mainRun.status === 'pausing' || mainRun.status === 'paused') && <button type="button" disabled={controlBusy} onClick={() => void controlMain('resume')} title={mainRun.status === 'paused' ? '从同一个会话继续主线' : '取消已请求的暂停'}>
+                <Play size={13} />{mainRun.status === 'paused' ? '继续主线' : '取消暂停'}
+              </button>}
+              <button type="button" className="is-danger" disabled={controlBusy || mainRun.status === 'stopping'} onClick={() => { if (window.confirm('确定立即停止主线吗？\n\n当前这一步会被打断，已经生成的回答会保留；未发送的队列不会自动继续。')) void controlMain('stop'); }} title="立即停止主线；已经生成的回答会保留，队列不会自动继续">
+                <Square size={12} fill="currentColor" />{mainRun.status === 'stopping' ? '正在停止…' : '停止主线'}
+              </button>
+            </div>
+            <p className="btw-live-control-note">暂停会等到当前助手步骤结束；需要立刻停住用“停止”。停止后队列保留，由你决定是否继续。</p>
+            {controlError && <p className="btw-live-error" role="alert">{controlError}</p>}
+          </div>}
           {mainRun.run && <>
             <div className="btw-live-meta">
               <span>操作：{mainRun.run.skillId}</span>
@@ -336,13 +372,23 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
             <div className="btw-live-queue">
               {mainRun.queue.map((item, index) => <div className="btw-live-queue-item" key={item.id}>
                 <span className={`btw-live-source is-${item.source}`}>{item.source === 'btw' ? '旁支' : '我'}</span>
-                <span className="btw-live-queue-prompt" title={item.contextSummary}>{index + 1}. {item.prompt}</span>
+                <div className="btw-live-queue-main">
+                  <span className="btw-live-queue-prompt">{index + 1}. {item.prompt}</span>
+                  {item.contextSummary && <small className="btw-live-queue-context">{item.contextSummary}</small>}
+                </div>
               </div>)}
             </div>
           </>}
         </>}
       </div>}
     </section>
+
+    {mainRun && mainRun.queue.length > 0 && <button type="button" className="btw-queue-strip" onClick={() => setLiveOpen(true)} title="打开主线实况查看完整队列">
+      <span className="btw-queue-strip-count">待发送 {mainRun.queue.length}</span>
+      {mainRun.queue[0] && <span className={`btw-live-source is-${mainRun.queue[0].source}`}>{mainRun.queue[0].source === 'btw' ? '旁支' : '我'}</span>}
+      {mainRun.queue[0] && <span className="btw-queue-strip-prompt">{mainRun.queue[0].prompt}</span>}
+      <span className="btw-queue-strip-more">{mainRun.queue.length > 1 ? `还有 ${mainRun.queue.length - 1} 条` : '查看'}</span>
+    </button>}
 
     <main className="btw-window-messages" ref={scrollRef} onScroll={onScroll}>
       {messages.length === 0 ? <div className="btw-window-loading">{seed.prompt.trim() ? <><LoaderCircle size={16} className="spin" />正在准备旁支对话…</> : '在下方输入问题开始旁支对话；主线实况会在窗口中显示。'}</div> : <div className="messages">
@@ -365,6 +411,15 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
             {(message.status === 'error' || message.status === 'stopped') && <div className="message-error"><AlertCircle size={15} /><span>{message.progress || '暂时无法完成，请稍后重试。'}</span></div>}
             {message.status === 'done' && !message.content && <div className="message-progress"><Check size={14} />已完成</div>}
           </article>)}
+      </div>}
+      {actions.length > 0 && <div className="btw-action-cards" aria-label="旁支执行的动作">
+        {actions.map(action => <article key={action.id} className={`btw-action-card is-${action.status}`}>
+          <span className="btw-action-icon">{action.status === 'done' ? <Check size={13} /> : <AlertCircle size={13} />}</span>
+          <div className="btw-action-body">
+            <strong>{action.label}</strong>
+            <p>{action.summary}</p>
+          </div>
+        </article>)}
       </div>}
     </main>
 

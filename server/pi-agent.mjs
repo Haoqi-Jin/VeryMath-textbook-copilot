@@ -588,7 +588,45 @@ ${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pag
   }
 }
 
-// 旁支监督者：不获得主线的写文件、命令执行和联网工具，只能读取可见实况与教材/资料。
+// 旁支监督者：不获得主线的写文件、命令执行和联网工具，只能读取可见实况与教材/资料，
+// 并在用户明确要求时通过窄工具控制主线。
+const BTW_CONTROL_ACTIONS = {
+  main_queue_add: '排入主线队列',
+  main_queue_edit: '修改旁支排队消息',
+  main_queue_remove: '撤回旁支排队消息',
+  main_queue_move: '调整主线队列顺序',
+  main_pause: '暂停主线',
+  main_resume: '继续主线',
+  main_stop: '停止主线',
+};
+
+const BTW_TOOL_PROGRESS = {
+  main_status: '正在查看主线实况…',
+  list_artifacts: '正在列出学习资料…',
+  read_artifact: '正在读取学习资料…',
+  read_textbook_pages: '正在读取教材页…',
+  search_textbook_pages: '正在检索教材…',
+  read_reference: '正在读取辅助资料…',
+  main_queue_add: '正在排入主线队列…',
+  main_queue_edit: '正在修改旁支排队消息…',
+  main_queue_remove: '正在撤回旁支排队消息…',
+  main_queue_move: '正在调整主线队列顺序…',
+  main_pause: '正在请求暂停主线…',
+  main_resume: '正在让主线继续…',
+  main_stop: '正在停止主线…',
+};
+
+function btwToolResultText(result) {
+  if (!result) return '';
+  if (typeof result === 'string') return result;
+  const content = Array.isArray(result.content) ? result.content : [];
+  return content
+    .filter((item) => item && item.type === 'text' && typeof item.text === 'string')
+    .map((item) => item.text)
+    .join('\n')
+    .trim();
+}
+
 async function* runBtwAgent(request, context) {
   activeRuns += 1;
   try {
@@ -655,6 +693,7 @@ ${mainContext}
       courseId: request.book.id,
       conversationId: request.conversationId || '',
       referenceIds: request.referenceIds || [],
+      availableSkillIds: getSkillAvailability(status).filter((item) => item.available).map((item) => item.id),
     });
     const tools = [...readTools, ...btwTools];
 
@@ -698,9 +737,21 @@ ${mainContext}
         const text = event.message.content?.filter(c => c.type === 'text').map(c => c.text).join('') || '';
         if (text) { hasText = true; eventQueue.push({ type: 'text', content: text }); }
       } else if (event.type === 'tool_execution_start') {
-        eventQueue.push({ type: 'progress', message: `正在${event.toolName === 'main_status' ? '查看主线' : '读取旁支资料'}…` });
+        eventQueue.push({ type: 'progress', message: BTW_TOOL_PROGRESS[event.toolName] || '正在使用旁支工具…' });
       } else if (event.type === 'tool_execution_end') {
-        eventQueue.push({ type: 'progress', message: '读取完成，正在整理回答…' });
+        if (BTW_CONTROL_ACTIONS[event.toolName]) {
+          const resultText = btwToolResultText(event.result);
+          const failed = Boolean(event.isError || event.result?.isError);
+          eventQueue.push({
+            type: 'action',
+            action: event.toolName,
+            label: BTW_CONTROL_ACTIONS[event.toolName],
+            status: failed ? 'error' : 'done',
+            summary: (resultText || (failed ? '操作失败，请查看旁支回答。' : '操作已完成。')).slice(0, 300),
+          });
+        } else {
+          eventQueue.push({ type: 'progress', message: '读取完成，正在整理回答…' });
+        }
       } else if (event.type === 'auto_retry_start') {
         eventQueue.push({ type: 'progress', message: `模型连接暂时失败，正在重试（${event.attempt}/${event.maxAttempts}）…` });
       }

@@ -67,7 +67,7 @@ export function formatMainContext(context) {
   if (context.queue?.length) {
     lines.push('等待主线处理的消息（按顺序）：');
     context.queue.forEach((item, index) => {
-      lines.push(`${index + 1}. [${item.source === 'btw' ? '旁支' : '用户'}] ${clip(item.prompt, 300)}（${item.contextSummary}）`);
+      lines.push(`${index + 1}. [${item.source === 'btw' ? '旁支' : '用户'}] ${clip(item.prompt, 300)}（${item.contextSummary}；id ${item.id}）`);
     });
   } else {
     lines.push('待发队列：空。');
