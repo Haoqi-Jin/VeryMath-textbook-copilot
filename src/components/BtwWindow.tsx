@@ -100,7 +100,8 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
   useEffect(() => {
     if (!seed || startedRef.current) return;
     startedRef.current = true;
-    send(seed.prompt, seed.images);
+    // 不带问题的 /btw 只打开控制台，首条消息留给输入框。
+    if (seed.prompt.trim()) send(seed.prompt, seed.images);
     // 首个问题只在窗口建立时自动发送一次；之后的追问由输入框触发。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed]);
@@ -271,7 +272,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
     </section>
 
     <main className="btw-window-messages" ref={scrollRef} onScroll={onScroll}>
-      {messages.length === 0 ? <div className="btw-window-loading"><LoaderCircle size={16} className="spin" />正在准备旁支对话…</div> : <div className="messages">
+      {messages.length === 0 ? <div className="btw-window-loading">{seed.prompt.trim() ? <><LoaderCircle size={16} className="spin" />正在准备旁支对话…</> : '在下方输入问题开始旁支对话；主线实况会在窗口中显示。'}</div> : <div className="messages">
         {messages.map(message => message.role === 'user'
           ? <article key={message.id} className="message message-user">
             {message.content}

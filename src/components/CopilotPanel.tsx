@@ -33,7 +33,7 @@ const slashCommands: SlashCommand[] = [
   { command: 'video', skillId: 'video', title: '讲解视频', subtitle: '跟着讲解学一遍', icon: Video, defaultPage: true },
   { command: 'topic-pack-author', skillId: 'topic-pack-author', title: '专题包制作', subtitle: '把资料做成讲解包', icon: LibraryBig, defaultPage: false },
   { command: 'web-search', skillId: 'chat', title: '联网查资料', subtitle: '搜索并核对官网文档', icon: Globe, defaultPage: false },
-  { command: 'btw', skillId: 'chat', title: '旁支对话', subtitle: '另开小窗追问，不进入主线', icon: CornerDownLeft, defaultPage: false },
+  { command: 'btw', skillId: 'chat', title: '旁支对话', subtitle: '另开小窗旁听主线；不带问题也可打开控制台', icon: CornerDownLeft, defaultPage: false },
 ];
 
 function commandQueryFromInput(value: string): string | null {
@@ -161,7 +161,7 @@ export default function CopilotPanel(props: Props) {
       .map(item => item.command)
     : [];
   const highlightedIndex = filteredCommands.length ? Math.min(commandIndex, filteredCommands.length - 1) : 0;
-  const btwSendable = Boolean(btwCommand && btwQuestion && !scopeError);
+  const btwSendable = Boolean(btwCommand && !scopeError);
   // 工具命令只对本次请求生效。未选教材范围时借用当前页作为命令的默认范围，不改动范围选择。
   const requestScope: Scope = slashCommand?.defaultPage && currentScope === 'none' ? 'page' : currentScope;
   const turnSkillId = slashCommand?.skillId || 'chat';
@@ -293,7 +293,7 @@ export default function CopilotPanel(props: Props) {
     // /btw 旁支：用当前范围、选文、资料和附件问一句，优先开独立小窗，不进主线对话。
     // 必须放在 busy 判断之前，才能在主对话生成期间继续使用。
     if (btwCommand) {
-      if (!btwQuestion) { setImageError('在 /btw 后面写上想问的问题。'); return; }
+      // 不带问题也允许打开旁支控制台；带问题则把问题作为首条消息带过去。
       // 只有主线 Agent 运行时允许并行旁支；其它忙碌状态仍等待当前操作完成。
       if (busy && !props.running) { setQueuedHint(true); return; }
       if (!props.onBtw) return;
@@ -426,7 +426,7 @@ export default function CopilotPanel(props: Props) {
         {props.images.length > 0 && <div className="image-attachments" aria-label="本轮图片附件">{props.images.map((image, index) => <div className="image-attachment" key={image.id}><img src={promptImageUrl(image)} alt={`本轮图片 ${index + 1}`} /><button type="button" className="image-attachment-remove" onClick={() => props.onRemoveImage(image.id)} aria-label={`移除图片 ${index + 1}`} title="移除图片"><X size={12} /></button></div>)}</div>}
         {imageError && <p className="image-attachment-error" role="alert">{imageError}</p>}
         {queuedHint && busy && !btwCommand && <p className="composer-queue-note" role="status">任务进行中，这段内容已暂存；本轮结束后按 Enter 即可发送。需要现在追问，可输入 /btw ... 另开旁支对话。</p>}
-        {props.running && btwCommand && btwQuestion && !scopeError && <p className="composer-queue-note" role="status">旁支提问：按 Enter 发送，主线任务继续运行，回答不会进入主线对话。</p>}
+        {props.running && btwCommand && !scopeError && <p className="composer-queue-note" role="status">{btwQuestion ? '旁支提问：按 Enter 发送，主线任务继续运行，回答不会进入主线对话。' : '旁支控制台：按 Enter 打开小窗，查看主线实况。'}</p>}
         {slashCommand?.defaultPage && currentScope === 'none' && !busy && <p className="composer-queue-note" role="status">本次 /{slashCommand.command} 将按当前页处理，不改变你的范围设置。</p>}
         {slashMenuOpen && <div className="skill-menu" ref={skillMenu}>
           <div className="skill-menu-items" id="slash-command-menu" role="listbox" aria-label="斜杠命令">
@@ -442,7 +442,7 @@ export default function CopilotPanel(props: Props) {
           </div>
           <div className="skill-menu-note" role="note">工具只对本次提问生效，不影响默认的自由问答。</div>
         </div>}
-        <div className="composer-bottom"><div className="composer-options"><ModelThinkingPicker model={props.model} models={props.models} thinkingLevel={thinkingLevel} open={modelMenuOpen} onOpenChange={onModelMenuOpenChange} onModelChange={props.onModelChange} onThinkingLevel={setThinkingLevel} disabled={busy} /><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => { setScopeOpen(!scopeOpen); setModelMenuOpen(false); }}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <>{btwSendable && <button className="send-button" onClick={submit} aria-label="发送旁支提问" title="发送旁支提问（Enter），主线任务继续运行"><ArrowUp size={19} /></button>}<button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button></> : <button className="send-button" onClick={submit} disabled={busy || (slashMenuOpen && filteredCommands.length > 0) || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
+        <div className="composer-bottom"><div className="composer-options"><ModelThinkingPicker model={props.model} models={props.models} thinkingLevel={thinkingLevel} open={modelMenuOpen} onOpenChange={onModelMenuOpenChange} onModelChange={props.onModelChange} onThinkingLevel={setThinkingLevel} disabled={busy} /><div className="scope-tags">{(() => { const allScopes = [['page', '当前页'], ['section', '当前节'], ['chapter', '当前章'], ['range', '指定页码'], ['selection', '选中文字'], ['book', '整本教材'], ['none', '无范围']] as const; const currentLabel = allScopes.find(([v]) => v === currentScope)?.[1] || '无范围'; return <div className="scope-dropdown"><button className="scope-tag active" disabled={busy} onClick={() => { setScopeOpen(!scopeOpen); setModelMenuOpen(false); }}>{currentLabel}<ChevronDown size={12} className={scopeOpen ? 'flip-up' : ''} /></button>{scopeOpen && <div className="scope-menu">{allScopes.map(([value, label]) => <button key={value} className={`scope-tag ${currentScope === value ? 'active' : ''}`} disabled={busy} onClick={() => { setScope(value); setScopeOpen(false); }}>{label}</button>)}</div>}</div>; })()}</div></div><div className="composer-actions"><button className="connection-note" onClick={props.onSettings} title="查看已连接的学习工具"><span className={`status-dot ${connectedCount ? 'online' : ''}`} />{connectedCount ? `${connectedCount} 个工具` : '工具待接入'}<ArrowUpRight size={11} /></button>{props.running ? <>{btwSendable && <button className="send-button" onClick={submit} aria-label={btwQuestion ? '发送旁支提问' : '打开旁支控制台'} title={btwQuestion ? '发送旁支提问（Enter），主线任务继续运行' : '打开旁支控制台（Enter）'}><ArrowUp size={19} /></button>}<button className="send-button" onClick={props.onStop} aria-label="停止任务" title="停止任务"><Square size={15} fill="currentColor" /></button></> : <button className="send-button" onClick={submit} disabled={busy || (slashMenuOpen && filteredCommands.length > 0) || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
       </div>
     </div>
   </aside>;
