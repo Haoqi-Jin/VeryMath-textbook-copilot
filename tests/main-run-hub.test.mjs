@@ -216,3 +216,12 @@ test('自动接力只开放受限工具，且每轮最多排入一条', async ()
   const doneResult = await done.execute('call-3', { reason: '目标已达成' });
   assert.equal(doneResult.details.watchDone, true);
 });
+
+test('没有可见回答的主线轮次也会给下一轮留下提醒', () => {
+  const hub = new MainRunHub();
+  begin(hub, 'run-empty');
+  hub.finishRun('run-empty', { status: 'completed' });
+  const journal = hub.getPreviousRunJournal(COURSE, CONVERSATION);
+  assert.match(journal, /没有留下可见回答/);
+  assert.match(journal, /不要仅凭/);
+});

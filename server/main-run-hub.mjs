@@ -174,7 +174,7 @@ function queueContextSummary(request) {
 // 不读取模型隐藏思考；它只存在进程内，且不会通过 snapshot 发给旁支界面。
 function formatRunJournal(run) {
   const tools = run.steps.flatMap((step) => step.tools);
-  if (!tools.length && run.status === 'completed') return '';
+  if (!tools.length && run.status === 'completed' && String(run.reply || '').trim()) return '';
   const lines = [`操作：${run.skillId}；本轮要求：“${clip(String(run.prompt || '').replace(/\s+/g, ' ').trim(), 200)}”；结果：${RUN_STATUS_LABELS[run.status] || run.status}`];
   for (const tool of tools.slice(-24)) {
     const parts = [`${tool.label}（${tool.name}）`];
@@ -182,6 +182,9 @@ function formatRunJournal(run) {
     if (tool.isError) parts.push('调用失败');
     if (tool.resultPreview) parts.push(`结果：${tool.resultPreview}`);
     lines.push(`- ${parts.join('；')}`);
+  }
+  if (!String(run.reply || '').trim()) {
+    lines.push('- 本轮没有留下可见回答；不要仅凭“正常完成”就认为目标已完成，请核对最新的主线对话、工具记录和资料。');
   }
   if (run.error) lines.push(`- 运行错误：${redactToolText(clip(run.error, 300))}`);
   if (run.status !== 'completed' && String(run.reply || '').trim()) {
