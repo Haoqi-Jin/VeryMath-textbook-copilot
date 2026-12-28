@@ -646,7 +646,7 @@
 }
 
 .btw-live-step-head,
-.btw-live-tool {
+.btw-live-tool-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -659,7 +659,7 @@
 }
 
 .btw-live-step-head small,
-.btw-live-tool small {
+.btw-live-tool-head small {
   flex: 0 0 auto;
   color: var(--muted);
   font-size: 11px;
@@ -670,6 +670,38 @@
   padding: 2px 6px;
   border-left: 2px solid var(--border);
   color: var(--text-secondary);
+}
+
+.btw-live-tool.is-error {
+  border-left-color: var(--danger, #b42318);
+}
+
+.btw-live-tool-head {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.btw-live-tool-head > small {
+  margin-left: auto;
+}
+
+.btw-live-tool-name {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.btw-live-tool-summary {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .btw-live-reply {

@@ -51,6 +51,67 @@ export function toolLabel(name) {
   return TOOL_LABELS[name] || name || '工具';
 }
 
+// 旁支只能看到主线“正在调用什么”，不转发完整工具输出。参数摘要也会在这里
+// 去掉常见的密钥/令牌写法，避免把命令行里的凭证带到另一扇窗口。
+const SUMMARY_FIELDS = {
+  search_textbook_pages: ['query', 'top_k'],
+  read_reference: ['id', 'query', 'page'],
+  read_file: ['path'], read: ['path'], write_file: ['path'], write: ['path'], edit: ['path'],
+  list_outputs: ['subdir'], list_artifacts: ['kind', 'query'],
+  web_search: ['query'], fetch_page: ['url'], github_repo: ['repo'],
+  rename_artifact: ['id', 'title'], delete_artifact: ['id'],
+  powershell: ['command'], bash: ['command'],
+  render_lecture_video: ['title'],
+};
+
+function redactToolText(value) {
+  return String(value ?? '')
+    .replace(/\b(api[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|token|secret|password|passwd|authorization|cookie|credential)\b\s*[:=]\s*(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1=[已隐藏]')
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [已隐藏]')
+    .replace(/\b(api[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|token|secret|password|passwd|authorization|cookie|credential)\b\s*[:=]\s*("[^"]*"|'[^']*'|\S+)/gi, '$1=[已隐藏]')
+    .replace(/(--?(?:api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|passwd|authorization|cookie))(?:\s+|=)("[^"]*"|'[^']*'|\S+)/gi, '$1 [已隐藏]');
+}
+
+function flatArg(value, max) {
+  const text = redactToolText(value).replace(/\s+/g, ' ').trim();
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function summarizePages(name, args) {
+  const start = Number(args.start) || 1;
+  const end = Number(args.end) || start;
+  const pages = start === end ? `第 ${start} 页` : `第 ${start}–${end} 页`;
+  const images = args.images || (name === 'read_pdf_pages' ? 'pages' : 'none');
+  const mode = images === 'none' ? '仅文字'
+    : images === 'all' || images === 'pages' ? '附原页图片' : '';
+  const path = typeof args.path === 'string' && args.path.trim() ? flatArg(args.path, 100) : '';
+  return clip([pages, mode, path].filter(Boolean).join(' · '), 260);
+}
+
+export function summarizeToolArgs(toolName, args) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return '';
+  if (toolName === 'read_pdf_pages' || toolName === 'read_textbook_pages') return summarizePages(toolName, args);
+  const preferred = SUMMARY_FIELDS[toolName];
+  const keys = preferred || Object.keys(args).filter((key) => !/^(content|text|html|data|image|images|base64)$/i.test(key)).slice(0, 8);
+  const parts = [];
+  for (const key of keys) {
+    if (!(key in args)) continue;
+    let value = args[key];
+    if (value === undefined || value === null || value === '') continue;
+    if (Array.isArray(value)) {
+      if (!value.length) continue;
+      value = value.slice(0, 4).map((item) => typeof item === 'object' ? '[对象]' : flatArg(item, 50)).join('、') + (value.length > 4 ? '…' : '');
+    } else if (typeof value === 'object') {
+      value = flatArg(JSON.stringify(value), 100);
+    } else if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+      continue;
+    }
+    const text = flatArg(value, key === 'command' ? 240 : 120);
+    if (text) parts.push(`${key}: ${text}`);
+  }
+  return clip(parts.join(' · '), 260);
+}
+
 export function describeContext(request) {
   if (!request) return '';
   const parts = [`操作：${request.skillId || 'chat'}`];
@@ -98,6 +159,7 @@ function publicStep(step) {
     endedAt: step.endedAt || null,
     tools: step.tools.map((tool) => ({
       id: tool.id, name: tool.name, label: tool.label, status: tool.status,
+      summary: tool.summary || '', isError: Boolean(tool.isError),
       startedAt: tool.startedAt, endedAt: tool.endedAt || null,
     })),
   };
@@ -125,7 +187,7 @@ function publicRun(run) {
     endedAt: run.endedAt || null,
     stepCount: run.stepCount,
     toolCount: run.toolCount,
-    currentTool: run.currentTool ? { name: run.currentTool.name, label: run.currentTool.label, startedAt: run.currentTool.startedAt } : null,
+    currentTool: run.currentTool ? { name: run.currentTool.name, label: run.currentTool.label, summary: run.currentTool.summary || '', startedAt: run.currentTool.startedAt } : null,
     currentStepIndex: run.currentStep?.index || null,
     progress: run.progress || '',
     reply: clip(run.reply, 1200),
@@ -245,7 +307,7 @@ export class MainRunHub {
         startedAt: run.startedAt,
         endedAt: run.endedAt || null,
         progress: run.progress || '',
-        currentTool: run.currentTool ? { name: run.currentTool.name, label: run.currentTool.label } : null,
+        currentTool: run.currentTool ? { name: run.currentTool.name, label: run.currentTool.label, summary: run.currentTool.summary || '' } : null,
         stepCount: run.stepCount,
         toolCount: run.toolCount,
         reply: tailClip(run.reply, 4000),
@@ -569,14 +631,14 @@ export class MainRunHub {
     this.touch(entry.state, { immediate: true });
   }
 
-  noteToolStart(runId, { toolCallId, toolName }) {
+  noteToolStart(runId, { toolCallId, toolName, args }) {
     const entry = this.active.get(runId);
     if (!entry) return;
     const run = entry.run;
     const tool = {
       id: toolCallId || randomUUID(), name: toolName || 'tool',
-      label: toolLabel(toolName), status: 'running',
-      startedAt: Date.now(), endedAt: null,
+      label: toolLabel(toolName), summary: summarizeToolArgs(toolName, args), status: 'running',
+      isError: false, startedAt: Date.now(), endedAt: null,
     };
     run.toolCount += 1;
     run.currentTool = tool;
@@ -584,7 +646,7 @@ export class MainRunHub {
     this.touch(entry.state, { immediate: true });
   }
 
-  noteToolEnd(runId, { toolCallId }) {
+  noteToolEnd(runId, { toolCallId, isError }) {
     const entry = this.active.get(runId);
     if (!entry) return;
     const run = entry.run;
@@ -592,6 +654,7 @@ export class MainRunHub {
       const tool = step.tools.find((item) => item.id === toolCallId);
       if (tool) {
         tool.status = 'completed';
+        tool.isError = Boolean(isError);
         tool.endedAt = Date.now();
       }
     }

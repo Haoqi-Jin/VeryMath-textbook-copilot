@@ -8,6 +8,8 @@ export interface MainRunTool {
   id: string;
   name: string;
   label: string;
+  summary: string;
+  isError: boolean;
   status: 'running' | 'completed';
   startedAt: number;
   endedAt: number | null;
@@ -56,7 +58,7 @@ export interface MainRunInfo {
   endedAt: number | null;
   stepCount: number;
   toolCount: number;
-  currentTool: { name: string; label: string; startedAt: number } | null;
+  currentTool: { name: string; label: string; summary: string; startedAt: number } | null;
   currentStepIndex: number | null;
   progress: string;
   reply: string;

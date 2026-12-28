@@ -260,7 +260,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
     : !mainRun ? '正在连接主线…'
       : mainRun.otherConversationActive && !liveActive ? '主线正在另一个对话中运行'
         : mainRun.status === 'running'
-          ? `主线运行中${mainRun.run ? ` · 第 ${mainRun.run.stepCount} 步${mainRun.run.currentTool ? ` · ${mainRun.run.currentTool.label}` : ''}` : ''}`
+          ? `主线运行中${mainRun.run ? ` · 第 ${mainRun.run.stepCount} 步${mainRun.run.currentTool ? ` · ${mainRun.run.currentTool.label}${mainRun.run.currentTool.summary ? ` · ${mainRun.run.currentTool.summary}` : ''}` : ''}` : ''}`
           : mainRun.status === 'idle' ? '主线空闲'
             : `主线${liveLabel(mainRun.status)}`;
 
@@ -354,9 +354,13 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
                     <strong>第 {step.index} 步</strong>
                     <small>{step.status === 'running' ? '进行中' : elapsedLabel(step.startedAt, step.endedAt, now)}</small>
                   </div>
-                  {step.tools.map(tool => <div className="btw-live-tool" key={tool.id}>
-                    <span>{tool.label}</span>
-                    <small>{tool.status === 'running' ? '执行中' : elapsedLabel(tool.startedAt, tool.endedAt, now)}</small>
+                  {step.tools.map(tool => <div className={`btw-live-tool${tool.isError ? ' is-error' : ''}`} key={tool.id}>
+                    <div className="btw-live-tool-head">
+                      <span>{tool.label}</span>
+                      {tool.name && tool.name !== tool.label && <code className="btw-live-tool-name">{tool.name}</code>}
+                      <small>{tool.isError ? '调用失败' : tool.status === 'running' ? '执行中' : elapsedLabel(tool.startedAt, tool.endedAt, now)}</small>
+                    </div>
+                    {tool.summary && <p className="btw-live-tool-summary">{tool.summary}</p>}
                   </div>)}
                 </div>
               </div>)}

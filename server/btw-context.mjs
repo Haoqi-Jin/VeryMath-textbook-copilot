@@ -19,6 +19,25 @@ function roleLabel(role) {
   return role === 'assistant' ? '主线助手' : '主线用户';
 }
 
+function durationText(startedAt, endedAt) {
+  if (!startedAt) return '';
+  const seconds = Math.max(0, Math.floor(((endedAt || Date.now()) - startedAt) / 1000));
+  return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+}
+
+function stepStatusLabel(status) {
+  if (status === 'running') return '进行中';
+  return '已完成';
+}
+
+function formatStepTool(tool) {
+  const name = tool.name && tool.name !== tool.label ? ` (${tool.name})` : '';
+  const args = tool.summary ? `：${clip(tool.summary, 220)}` : '';
+  const result = tool.isError ? '；调用失败' : '';
+  const timing = tool.startedAt ? `；${durationText(tool.startedAt, tool.endedAt)}` : '';
+  return `${tool.label || tool.name || '工具'}${name}${args}${result}${timing}`;
+}
+
 export async function readMainContext(courseId, conversationId) {
   const hub = conversationId
     ? mainRunHub.agentSnapshot(courseId, conversationId)
@@ -56,7 +75,21 @@ export function formatMainContext(context) {
     const run = context.run;
     lines.push(`当前/上一轮操作：${run.skillId}；${run.contextSummary || '未记录上下文'}`);
     lines.push(`本轮用户要求：${clip(run.prompt, 1200)}`);
-    lines.push(`已完成步骤：${run.stepCount}；工具调用：${run.toolCount}${run.currentTool ? `；当前工具：${run.currentTool.label}` : ''}`);
+    lines.push(`已完成步骤：${run.stepCount}；工具调用：${run.toolCount}${run.currentTool ? `；当前工具：${run.currentTool.label}${run.currentTool.name && run.currentTool.name !== run.currentTool.label ? ` (${run.currentTool.name})` : ''}${run.currentTool.summary ? ` · ${clip(run.currentTool.summary, 180)}` : ''}` : ''}`);
+    if (run.steps?.length) {
+      lines.push('可见步骤与工具调用（只含调用名、参数摘要和成功/失败，不含隐藏思考或完整工具输出）：');
+      for (const step of run.steps.slice(-8)) {
+        const stepTiming = step.startedAt ? `，${durationText(step.startedAt, step.endedAt)}` : '';
+        lines.push(`第 ${step.index} 步（${stepStatusLabel(step.status)}${stepTiming}）`);
+        if (!step.tools?.length) {
+          lines.push('  - 本步尚未调用工具');
+        } else {
+          for (const tool of step.tools) lines.push(`  - ${formatStepTool(tool)}`);
+        }
+      }
+    } else {
+      lines.push('可见步骤与工具调用：还没有记录。');
+    }
     if (run.progress) lines.push(`最新进度：${clip(run.progress, 300)}`);
     if (run.error) lines.push(`执行错误：${clip(run.error, 500)}`);
     if (run.reply) lines.push(`最新回答（可能尚未完成）：\n${clip(run.reply, 3000)}`);

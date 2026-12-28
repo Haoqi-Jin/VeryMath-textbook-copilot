@@ -23,9 +23,9 @@ export function createBtwTools({ courseId, conversationId, referenceIds = [], av
   const mainStatusTool = defineTool({
     name: 'main_status',
     label: '查看主线实况',
-    description: '读取主线当前（或上一轮）可见状态：是否在运行、步骤与当前工具、最新进度、最近回答、'
-      + '绑定对话的最近消息、待发队列和最近学习资料。回答“主线到哪了 / 它在做什么”前先调用。'
-      + '不包含模型隐藏的思考，也不会修改主线。',
+    description: '读取主线当前（或上一轮）可见状态：是否在运行、每一步的步骤耗时、真实工具名、参数摘要、'
+      + '成功/失败、当前工具、最新进度、最近回答、绑定对话的最近消息、待发队列和最近学习资料。'
+      + '回答“主线到哪了 / 它在做什么”前先调用。不包含模型隐藏的思考，也不会修改主线。',
     parameters: Type.Object({}),
     execute: async () => {
       try {
