@@ -95,6 +95,17 @@ function checkRequest(request) {
   if (request.branch !== undefined && typeof request.branch !== 'boolean') {
     throw new HttpError(400, '旁支对话标记无效。');
   }
+  if (request.watch !== undefined) {
+    const watch = request.watch;
+    if (!request.branch || !watch || typeof watch !== 'object' || Array.isArray(watch)
+      || typeof watch.goal !== 'string' || !watch.goal.trim() || watch.goal.length > 1000
+      || !Number.isInteger(watch.round) || watch.round < 1
+      || !Number.isInteger(watch.maxRounds) || watch.maxRounds < 1 || watch.maxRounds > 10
+      || watch.round > watch.maxRounds
+      || !Number.isInteger(watch.maxQueueAdds) || watch.maxQueueAdds < 1 || watch.maxQueueAdds > 3) {
+      throw new HttpError(400, '自动接力参数无效，请重新开启盯梢。');
+    }
+  }
   if (request.conversationId !== undefined && (typeof request.conversationId !== 'string' || !request.conversationId.trim() || request.conversationId.length > 200)) {
     throw new HttpError(400, '对话标识不正确，请刷新页面后重试。');
   }

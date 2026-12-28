@@ -602,7 +602,7 @@ export class MainRunHub {
     const run = this.activeRunFor(state);
     const source = run?.request || state.run?.request || fallbackRequest;
     if (!source) throw hubError(409, '主线还没有本轮上下文，无法为旁支排队；请先在主窗口发送一条消息。');
-    const { prompt: _prompt, history: _history, images: _images, branch: _branch, ...rest } = source;
+    const { prompt: _prompt, history: _history, images: _images, branch: _branch, watch: _watch, ...rest } = source;
     return { ...rest, conversationId, history: [], images: undefined, prompt: '' };
   }
 

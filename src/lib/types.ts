@@ -149,6 +149,8 @@ export interface SkillRequest {
   thinkingLevel?: ThinkingLevel;
   branch?: boolean;
   conversationId?: string;
+  // 旁支“盯梢”自动接力检查：只允许排入有限条队列消息，不能做其他主线控制。
+  watch?: { goal: string; round: number; maxRounds: number; maxQueueAdds: number };
   history: { role: 'user' | 'assistant'; content: string }[];
 }
 

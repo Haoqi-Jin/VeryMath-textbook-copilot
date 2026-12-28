@@ -19,7 +19,8 @@ function errorResult(prefix, error) {
   };
 }
 
-export function createBtwTools({ courseId, conversationId, referenceIds = [], availableSkillIds = [], fallbackRequest = null }) {
+export function createBtwTools({ courseId, conversationId, referenceIds = [], availableSkillIds = [], fallbackRequest = null, watchMode = false, maxQueueAdds = Infinity }) {
+  let queueAddCount = 0;
   const mainStatusTool = defineTool({
     name: 'main_status',
     label: '查看主线实况',
@@ -141,6 +142,9 @@ export function createBtwTools({ courseId, conversationId, referenceIds = [], av
     }),
     execute: async (_toolCallId, params) => {
       try {
+        if (queueAddCount >= maxQueueAdds) {
+          return errorResult('已达到自动接力预算', new Error(`本轮最多排入 ${maxQueueAdds} 条消息，请先向用户说明并结束本轮检查。`));
+        }
         const before = mainRunHub.snapshot(courseId, conversationId);
         const wasActive = ['running', 'pausing', 'paused', 'stopping'].includes(before.status);
         const template = mainRunHub.getQueueRequestTemplate(courseId, conversationId, fallbackRequest);
@@ -153,6 +157,7 @@ export function createBtwTools({ courseId, conversationId, referenceIds = [], av
           courseId, conversationId, actor: 'btw',
           item: { prompt: params.prompt, request },
         });
+        queueAddCount += 1;
         let snapshot = mainRunHub.snapshot(courseId, conversationId);
         let startNote = '等主线当前任务结束或停止后会自动按顺序处理。';
         if (!wasActive && !snapshot.otherConversationActive) {
@@ -327,6 +332,20 @@ export function createBtwTools({ courseId, conversationId, referenceIds = [], av
     },
   });
 
+  const watchDoneTool = defineTool({
+    name: 'watch_done',
+    label: '结束盯梢',
+    description: '自动接力检查专用：目标已经由主线完成，或下一步需要用户决定时调用，结束这段盯梢。'
+      + '调用时简要写明原因；不要用它代替用户没有同意的其他控制。',
+    parameters: Type.Object({
+      reason: Type.String({ description: '为什么结束盯梢，例如“目标已达成”或“需要用户确认范围”' }),
+    }),
+    execute: async (_toolCallId, params) => textResult(`已请求结束盯梢：${String(params.reason || '').slice(0, 300)}`, { watchDone: true }),
+  });
+
+  if (watchMode) {
+    return [mainStatusTool, readArtifactTool, readReferenceTool, queueAddTool, watchDoneTool];
+  }
   return [mainStatusTool, readArtifactTool, readReferenceTool, queueAddTool, queueEditTool, queueRemoveTool, queueMoveTool, pauseTool, resumeTool, continueQueueTool, stopTool, stopAllTool];
 }
 

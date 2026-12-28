@@ -873,3 +873,192 @@
   0%, 100% { opacity: 1; }
   50% { opacity: .45; }
 }
+
+/* 自动接力盯梢：只在旁支窗口内运行，默认关闭。 */
+.btw-watch-bar {
+   flex: 0 0 auto;
+   padding: 7px 14px;
+   border-bottom: 1px solid var(--border);
+   background: var(--surface);
+   color: var(--text-secondary);
+   font-size: 11px
+}
+
+.btw-watch-controls,
+.btw-watch-active {
+   display: flex;
+   align-items: center;
+   gap: 8px;
+   min-width: 0
+}
+
+.btw-watch-active {
+   align-items: flex-start
+}
+
+.btw-watch-dot {
+   flex: 0 0 auto;
+   width: 7px;
+   height: 7px;
+   margin-top: 5px;
+   border-radius: 50%;
+   background: var(--accent);
+   box-shadow: 0 0 0 3px var(--accent-soft)
+}
+
+.btw-watch-body {
+   display: flex;
+   flex: 1 1 auto;
+   flex-direction: column;
+   gap: 2px;
+   min-width: 0
+}
+
+.btw-watch-body strong {
+   display: inline-flex;
+   align-items: center;
+   gap: 5px;
+   color: var(--text);
+   font-size: 12px
+}
+
+.btw-watch-goal,
+.btw-watch-meta,
+.btw-watch-note {
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap;
+   min-width: 0
+}
+
+.btw-watch-goal {
+   color: var(--text-secondary)
+}
+
+.btw-watch-meta {
+   color: var(--muted)
+}
+
+.btw-watch-note.is-error,
+.btw-watch-note.is-stopped {
+   color: var(--danger)
+}
+
+.btw-watch-note.is-done {
+   color: var(--accent)
+}
+
+.btw-watch-open,
+.btw-watch-stop,
+.btw-watch-form button {
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+   gap: 4px;
+   flex: 0 0 auto;
+   padding: 3px 9px;
+   border: 1px solid var(--border);
+   border-radius: 999px;
+   background: var(--surface-subtle);
+   color: var(--text-secondary);
+   font: inherit;
+   line-height: 1.5;
+   cursor: pointer
+}
+
+.btw-watch-open:hover,
+.btw-watch-open[aria-expanded="true"],
+.btw-watch-form button[type="submit"] {
+   color: var(--accent);
+   border-color: var(--accent-border);
+   background: var(--accent-soft)
+}
+
+.btw-watch-stop:hover {
+   color: var(--danger);
+   border-color: var(--danger)
+}
+
+.btw-watch-open:disabled,
+.btw-watch-stop:disabled,
+.btw-watch-form button:disabled {
+   opacity: .55;
+   cursor: not-allowed
+}
+
+.btw-watch-form {
+   display: flex;
+   flex-direction: column;
+   gap: 7px;
+   margin-top: 8px;
+   padding-top: 8px;
+   border-top: 1px dashed var(--border)
+}
+
+.btw-watch-form-note {
+   margin: 0;
+   color: var(--muted);
+   line-height: 1.55
+}
+
+.btw-watch-form textarea {
+   width: 100%;
+   box-sizing: border-box;
+   min-height: 46px;
+   resize: vertical;
+   padding: 7px 8px;
+   border: 1px solid var(--border);
+   border-radius: 7px;
+   background: var(--surface-subtle);
+   color: var(--text);
+   font: inherit;
+   font-size: 12px;
+   line-height: 1.5
+}
+
+.btw-watch-fields {
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+   gap: 7px 10px
+}
+
+.btw-watch-fields label {
+   display: inline-flex;
+   align-items: center;
+   gap: 4px;
+   white-space: nowrap
+}
+
+.btw-watch-fields input {
+   width: 48px;
+   padding: 2px 4px;
+   border: 1px solid var(--border);
+   border-radius: 5px;
+   background: var(--surface-subtle);
+   color: var(--text);
+   font: inherit;
+   text-align: center
+}
+
+.btw-watch-error {
+   display: flex;
+   align-items: center;
+   gap: 5px;
+   color: var(--danger)
+}
+
+.btw-auto-badge {
+   display: inline-flex;
+   align-items: center;
+   margin: 0 6px;
+   padding: 0 5px;
+   border: 1px solid var(--accent-border);
+   border-radius: 999px;
+   background: var(--accent-soft);
+   color: var(--accent);
+   font-size: 10px;
+   font-weight: 500;
+   line-height: 1.6;
+   vertical-align: middle
+}

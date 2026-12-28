@@ -606,6 +606,7 @@ const BTW_CONTROL_ACTIONS = {
   main_continue_queue: '继续主线队列',
   main_stop: '停止主线',
   main_stop_all: '停止全部并按住队列',
+  watch_done: '结束盯梢',
 };
 
 const BTW_TOOL_PROGRESS = {
@@ -624,6 +625,7 @@ const BTW_TOOL_PROGRESS = {
   main_continue_queue: '正在让主线继续队列…',
   main_stop: '正在停止主线…',
   main_stop_all: '正在停止全部并按住队列…',
+  watch_done: '正在结束盯梢…',
 };
 
 function btwToolResultText(result) {
@@ -689,6 +691,14 @@ ${JSON.stringify(request.history || [])}
 主线实况（读取自主窗口的可见状态，可能随主线继续运行而变化；需要更新时使用 main_status 工具）：
 ${mainContext}
 
+${request.watch ? `【自动接力检查】
+这不是用户的新消息，而是用户此前明确开启的盯梢在“主线本轮结束/出错”时触发的内部检查。用户已授权你在这个预算内自动排入下一步：
+- 盯梢目标：${request.watch.goal}
+- 当前第 ${request.watch.round}/${request.watch.maxRounds} 轮；本次检查最多可排入 ${request.watch.maxQueueAdds} 条消息。
+- 本轮只提供 main_status、只读资料工具、main_queue_add 和 watch_done；没有暂停、停止、修改或撤回队列的工具。
+- 先调用 main_status 核对最新状态、最近工具和队列。如果目标已达成、无法确认或需要用户决定，调用 watch_done 并写明原因；如果目标未达成且下一步明确，调用 main_queue_add 排入恰好一条具体消息，并说明下一步为何需要。不要重复已排入或已完成的动作。
+- 不要暂停/停止主线，不要编辑、移动或删除队列；不要长篇复述分析。` : ''}
+
 请直接回答旁支用户的问题。需要更新主线状态或执行已获得授权的队列/控制动作时，按工具说明调用工具。不要声称完成了尚未通过工具完成的操作。`;
 
     const piTools = createPiTools({
@@ -701,7 +711,7 @@ ${mainContext}
     const readTools = piTools.filter((tool) => BTW_READ_TOOL_NAMES.includes(tool.name));
     // 主线从未运行过（或已重启）时，旁支仍可把消息排入主线；用旁支继承的当前上下文作为模板。
     // 旁支问题本身不进入队列模板，历史与图片也不带入主线队列。
-    const { prompt: _btwPrompt, history: _btwHistory, images: _btwImages, branch: _btwBranch, ...fallbackBase } = request;
+    const { prompt: _btwPrompt, history: _btwHistory, images: _btwImages, branch: _btwBranch, watch: _btwWatch, ...fallbackBase } = request;
     const fallbackRequest = { ...fallbackBase, prompt: '', history: [], images: undefined };
     const btwTools = createBtwTools({
       courseId: request.book.id,
@@ -709,6 +719,8 @@ ${mainContext}
       referenceIds: request.referenceIds || [],
       availableSkillIds: getSkillAvailability(status).filter((item) => item.available).map((item) => item.id),
       fallbackRequest,
+      watchMode: Boolean(request.watch),
+      maxQueueAdds: request.watch?.maxQueueAdds ?? Infinity,
     });
     const tools = [...readTools, ...btwTools];
 

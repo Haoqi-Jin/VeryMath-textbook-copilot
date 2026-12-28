@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MainRunHub, summarizeToolArgs, summarizeToolResult } from '../server/main-run-hub.mjs';
 import { formatMainContext } from '../server/btw-context.mjs';
+import { createBtwTools } from '../server/btw-tools.mjs';
 
 const COURSE = 'course-1';
 const CONVERSATION = 'conversation-1';
@@ -188,4 +189,29 @@ test('上一轮工具结果摘录会脱敏、截断并只交给主线承接', ()
   const publicText = JSON.stringify(hub.snapshot(COURSE, CONVERSATION)) + JSON.stringify(hub.agentSnapshot(COURSE, CONVERSATION));
   assert.doesNotMatch(publicText, /死锁的四个必要条件/, '工具结果摘录不能通过旁支快照泄露');
   assert.doesNotMatch(publicText, /resultPreview/);
+});
+
+test('自动接力只开放受限工具，且每轮最多排入一条', async () => {
+  const watchCourse = 'course-watch-test';
+  const watchConversation = 'conversation-watch-test';
+  const tools = createBtwTools({
+    courseId: watchCourse,
+    conversationId: watchConversation,
+    availableSkillIds: ['chat'],
+    fallbackRequest: { ...baseRequest('盯梢测试'), book: { id: watchCourse } },
+    watchMode: true,
+    maxQueueAdds: 1,
+  });
+  assert.deepEqual(tools.map(tool => tool.name), ['main_status', 'read_artifact', 'read_reference', 'main_queue_add', 'watch_done']);
+
+  const add = tools.find(tool => tool.name === 'main_queue_add');
+  const first = await add.execute('call-1', { prompt: '根据第 14 页补一个死锁反例' });
+  assert.notEqual(first.isError, true);
+  const second = await add.execute('call-2', { prompt: '再来一条' });
+  assert.equal(second.isError, true);
+  assert.match(second.content[0].text, /已达到自动接力预算/);
+
+  const done = tools.find(tool => tool.name === 'watch_done');
+  const doneResult = await done.execute('call-3', { reason: '目标已达成' });
+  assert.equal(doneResult.details.watchDone, true);
 });

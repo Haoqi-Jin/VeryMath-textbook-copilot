@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { AlertCircle, ArrowUp, Brain, Check, ChevronDown, ChevronRight, FileText, LoaderCircle, Pause, Play, Plus, Quote, Sparkles, Square, X } from 'lucide-react';
+import { AlertCircle, ArrowUp, Brain, Check, ChevronDown, ChevronRight, FileText, LoaderCircle, Pause, Play, Plus, Quote, Radar, Sparkles, Square, X } from 'lucide-react';
 import type { CourseReference, Message, PromptImage, Scope, SkillRequest } from '../lib/types';
 import { runSkill } from '../lib/skill-client';
 import { listReferences } from '../lib/storage';
@@ -9,8 +9,29 @@ import { useMainRunHub, liveLabel, elapsedLabel, controlMainRun, type MainRunCon
 import Markdown from './Markdown';
 import '../btw-window.css';
 
-type BranchMessage = Message & { images?: PromptImage[] };
-type BtwAction = { id: string; action: string; label: string; status: 'done' | 'error'; summary: string; at: number };
+type BranchMessage = Message & { images?: PromptImage[]; auto?: boolean };
+type BtwAction = { id: string; action: string; label: string; status: 'done' | 'error'; summary: string; at: number; auto?: boolean };
+type WatchStatus = 'watching' | 'checking' | 'stopped' | 'done' | 'exhausted' | 'error';
+type WatchState = {
+  active: boolean;
+  goal: string;
+  maxRounds: number;
+  minutes: number;
+  rounds: number;
+  startedAt: number;
+  expiresAt: number;
+  status: WatchStatus;
+  note: string;
+};
+type WatchCheckResult = { queueAdds: number; done: boolean; reason: string };
+
+const EMPTY_WATCH: WatchState = {
+  active: false, goal: '', maxRounds: 3, minutes: 20, rounds: 0,
+  startedAt: 0, expiresAt: 0, status: 'watching', note: '',
+};
+const EMPTY_WATCH_RESULT: WatchCheckResult = { queueAdds: 0, done: false, reason: '' };
+const DEFAULT_WATCH_ROUNDS = 3;
+const DEFAULT_WATCH_MINUTES = 20;
 
 const scopeLabels: Record<Scope, string> = {
   page: '当前页', section: '当前节', chapter: '当前章', selection: '选中文字',
@@ -65,6 +86,16 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
   const startedRef = useRef(false);
   const scrollRef = useRef<HTMLElement>(null);
   const stickRef = useRef(true);
+  // 盯梢只在当前旁支窗口内运行；关闭窗口自然停止，不另开后台模型任务。
+  const [watch, setWatch] = useState<WatchState>(EMPTY_WATCH);
+  const [watchFormOpen, setWatchFormOpen] = useState(false);
+  const [watchGoal, setWatchGoal] = useState('');
+  const [watchRounds, setWatchRounds] = useState(DEFAULT_WATCH_ROUNDS);
+  const [watchMinutes, setWatchMinutes] = useState(DEFAULT_WATCH_MINUTES);
+  const [watchError, setWatchError] = useState('');
+  const watchedRunIdRef = useRef('');
+  const watchCheckRef = useRef(false);
+  const watchResultRef = useRef<WatchCheckResult>({ ...EMPTY_WATCH_RESULT });
 
   useEffect(() => { messagesRef.current = messages; }, [messages]);
 
@@ -134,26 +165,32 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
     setMessages(current => current.map(message => message.id === id ? update(message) : message));
   }
 
-  function send(question: string, images: PromptImage[] = []) {
+  function send(question: string, images: PromptImage[] = [], options: { auto?: boolean; display?: string; watch?: { goal: string; round: number; maxRounds: number } } = {}) {
     if (!seed || busyRef.current || !question.trim()) return;
+    const auto = Boolean(options.auto);
     const history = [
       ...seed.history,
       ...messagesRef.current
-        .filter(message => message.status !== 'error' && message.status !== 'stopped')
+        .filter(message => !message.auto && message.status !== 'error' && message.status !== 'stopped')
         .map(({ role, content }) => ({ role, content })),
     ];
     const userId = crypto.randomUUID();
     const assistantId = crypto.randomUUID();
     setMessages(current => [
       ...current,
-      { id: userId, role: 'user', content: question, ...(images.length ? { images } : {}) },
-      { id: assistantId, role: 'assistant', content: '', status: 'running', startedAt: Date.now(), progress: '旁支对话已发送…' },
+      { id: userId, role: 'user', content: options.display || question, ...(images.length ? { images } : {}), ...(auto ? { auto: true } : {}) },
+      { id: assistantId, role: 'assistant', content: '', status: 'running', startedAt: Date.now(), progress: auto ? '正在检查主线并判断是否需要下一步…' : '旁支对话已发送…', ...(auto ? { auto: true } : {}) },
     ]);
     stickRef.current = true;
     const abort = new AbortController();
     controllerRef.current = abort;
     busyRef.current = true;
     setBusy(true);
+    let finalStatus: 'done' | 'error' | 'stopped' = 'error';
+    if (auto) {
+      watchCheckRef.current = true;
+      watchResultRef.current = { ...EMPTY_WATCH_RESULT };
+    }
     const request: SkillRequest = {
       skillId: seed.skillId,
       conversationId: seed.conversationId,
@@ -166,6 +203,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
       selectedText: seed.selectedText, pageText: seed.pageText, prompt: question, artifact: seed.artifact, thinkingLevel: seed.thinkingLevel,
       ...(seed.images.length ? { images: seed.images.map(({ mimeType, data }) => ({ mimeType, data })) } : {}),
       branch: true,
+      ...(options.watch ? { watch: { ...options.watch, maxQueueAdds: 1 } } : {}),
       history,
     };
     void runSkill(request, event => {
@@ -178,19 +216,77 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
         content: message.content + `${message.content ? '\n\n' : ''}> 旁支对话不保存学习资料「${event.artifact.title}」。如需保存，请在主窗口对应工具中重新生成。`,
       }));
       else if (event.type === 'action') {
-        setActions(current => [...current, { id: crypto.randomUUID(), action: event.action, label: event.label, status: event.status, summary: event.summary, at: Date.now() }].slice(-8));
+        setActions(current => [...current, { id: crypto.randomUUID(), action: event.action, label: event.label, status: event.status, summary: event.summary, at: Date.now(), ...(auto ? { auto: true } : {}) }].slice(-8));
         patchAssistant(assistantId, message => ({ ...message, progress: '动作已执行，正在整理回答…' }));
+        if (auto && event.status === 'done') {
+          if (event.action === 'main_queue_add') watchResultRef.current.queueAdds += 1;
+          if (event.action === 'watch_done') {
+            watchResultRef.current.done = true;
+            watchResultRef.current.reason = event.summary;
+          }
+        }
       }
-      else if (event.type === 'done') patchAssistant(assistantId, message => ({ ...message, status: 'done', progress: undefined }));
-      else if (event.type === 'stopped') patchAssistant(assistantId, message => ({ ...message, status: 'stopped', progress: event.message || '已停止。' }));
-      else if (event.type === 'error') patchAssistant(assistantId, message => ({ ...message, status: 'error', progress: event.message }));
+      else if (event.type === 'done') {
+        finalStatus = 'done';
+        patchAssistant(assistantId, message => ({ ...message, status: 'done', progress: undefined }));
+      }
+      else if (event.type === 'stopped') {
+        finalStatus = 'stopped';
+        patchAssistant(assistantId, message => ({ ...message, status: 'stopped', progress: event.message || '已停止。' }));
+      }
+      else if (event.type === 'error') {
+        finalStatus = 'error';
+        patchAssistant(assistantId, message => ({ ...message, status: 'error', progress: event.message }));
+      }
     }, abort.signal).catch(error => {
       if (!abort.signal.aborted && controllerRef.current === abort) {
+        finalStatus = 'error';
         patchAssistant(assistantId, message => ({ ...message, status: 'error', progress: error instanceof Error ? error.message : '旁支对话暂时无法连接。' }));
       }
     }).finally(() => {
       if (controllerRef.current === abort) { controllerRef.current = null; busyRef.current = false; setBusy(false); }
+      if (auto) {
+        watchCheckRef.current = false;
+        finishWatchCheck(finalStatus);
+      }
     });
+  }
+
+  function finishWatchCheck(outcome: 'done' | 'error' | 'stopped') {
+    const result = watchResultRef.current;
+    setWatch(current => {
+      if (!current.active) return current;
+      if (outcome === 'error') return { ...current, active: false, status: 'error', note: '自动接力检查出错，已停止盯梢，请用户接手。' };
+      if (outcome === 'stopped') return { ...current, active: false, status: 'stopped', note: '自动接力检查被停止，已停止盯梢。' };
+      if (result.done) return { ...current, active: false, status: 'done', note: result.reason || '盯梢目标已处理完毕。' };
+      if (current.rounds >= current.maxRounds) return { ...current, active: false, status: 'exhausted', note: `已达到最多 ${current.maxRounds} 轮自动接力，请用户接手。` };
+      return { ...current, status: 'watching', note: result.queueAdds > 0 ? `已自动排入第 ${current.rounds} 轮下一步。` : '本轮未排入新消息，继续等待下一次主线结束。' };
+    });
+  }
+
+  function stopWatch(note = '已手动停止盯梢，主线不会被中止。') {
+    setWatch(current => ({ ...current, active: false, status: 'stopped', note }));
+    if (watchCheckRef.current) stop();
+  }
+
+  function startWatch() {
+    if (!seed?.conversationId) { setWatchError('旁支未绑定主线对话，无法开启盯梢。'); return; }
+    const goal = watchGoal.trim();
+    if (!goal) { setWatchError('请先写下这次要盯的目标。'); return; }
+    if (goal.length > 1000) { setWatchError('盯梢目标最多 1000 字，请精简。'); return; }
+    const maxRounds = Math.min(10, Math.max(1, Math.round(Number(watchRounds) || DEFAULT_WATCH_ROUNDS)));
+    const minutes = Math.min(120, Math.max(1, Math.round(Number(watchMinutes) || DEFAULT_WATCH_MINUTES)));
+    if (!window.confirm(`开启后，旁支会在主线每轮正常结束或出错、且没有待发队列时自动检查，并在预算内替你排入下一步（每轮最多 1 条）。\n\n目标：${goal}\n最多自动接力：${maxRounds} 轮\n最长盯梢：${minutes} 分钟\n\n达到上限、目标完成、出现错误或关闭本窗口都会停止。继续吗？`)) return;
+    watchedRunIdRef.current = '';
+    watchCheckRef.current = false;
+    watchResultRef.current = { ...EMPTY_WATCH_RESULT };
+    setWatch({
+      active: true, goal, maxRounds, minutes, rounds: 0,
+      startedAt: Date.now(), expiresAt: Date.now() + minutes * 60_000,
+      status: 'watching', note: '等待主线本轮结束。',
+    });
+    setWatchFormOpen(false);
+    setWatchError('');
   }
 
   function stop() {
@@ -239,6 +335,36 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
     }
   }
 
+  // 主线正常结束或出错后，且没有待发队列时，触发一次“盯梢”检查。
+  useEffect(() => {
+    if (!seed?.conversationId || !watch.active || watch.status !== 'watching' || busy || busyRef.current) return;
+    if (now >= watch.expiresAt) return;
+    const run = mainRun?.run;
+    if (!run || !['completed', 'error'].includes(run.status)) return;
+    // 给主窗口的自动续跑留出接棒时间，避免队列刚被取走、下一轮还没开始时误触发。
+    if (run.endedAt && now - run.endedAt < 1500) return;
+    if (mainRun?.otherConversationActive || mainRun?.queue.length || mainRun?.queueHold) return;
+    if (watch.rounds >= watch.maxRounds) {
+      setWatch(current => current.active ? { ...current, active: false, status: 'exhausted', note: `已达到最多 ${current.maxRounds} 轮自动接力，请用户接手。` } : current);
+      return;
+    }
+    if (watchedRunIdRef.current === run.id) return;
+    watchedRunIdRef.current = run.id;
+    const round = watch.rounds + 1;
+    setWatch(current => current.active ? { ...current, status: 'checking', rounds: round, note: `正在进行第 ${round}/${current.maxRounds} 轮自动接力检查…` } : current);
+    send('自动接力检查', [], {
+      auto: true,
+      display: `自动接力检查 · 第 ${round}/${watch.maxRounds} 轮`,
+      watch: { goal: watch.goal, round, maxRounds: watch.maxRounds },
+    });
+  }, [seed, mainRun, busy, watch.active, watch.status, watch.rounds, watch.maxRounds, watch.goal, watch.expiresAt, now]);
+
+  useEffect(() => {
+    if (!watch.active || now < watch.expiresAt) return;
+    setWatch(current => current.active ? { ...current, active: false, status: 'stopped', note: '已达到最长盯梢时间，请用户接手。' } : current);
+    if (watchCheckRef.current) stop();
+  }, [now, watch.active, watch.expiresAt]);
+
   if (!seed) {
     return <div className="btw-window btw-window-invalid">
       <AlertCircle size={28} />
@@ -263,6 +389,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
           ? `主线运行中${mainRun.run ? ` · 第 ${mainRun.run.stepCount} 步${mainRun.run.currentTool ? ` · ${mainRun.run.currentTool.label}${mainRun.run.currentTool.summary ? ` · ${mainRun.run.currentTool.summary}` : ''}` : ''}` : ''}`
           : mainRun.status === 'idle' ? '主线空闲'
             : `主线${liveLabel(mainRun.status)}`;
+  const watchRemainingMinutes = watch.active ? Math.max(1, Math.ceil((watch.expiresAt - now) / 60_000)) : 0;
 
   return <div className="btw-window">
     <section className="btw-window-context" aria-label="已继承的上下文">
@@ -311,6 +438,34 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
         <pre>{seed.selectedText}</pre>
       </details>}
     </section>
+
+    {seed.conversationId && <section className={`btw-watch-bar is-${watch.active ? 'active' : watch.status}`} aria-label="自动接力盯梢">
+      {watch.active ? <div className="btw-watch-active">
+        <span className="btw-watch-dot" />
+        <div className="btw-watch-body">
+          <strong><Radar size={13} /> 自动接力盯梢 · 第 {watch.rounds}/{watch.maxRounds} 轮</strong>
+          <span className="btw-watch-goal" title={watch.goal}>目标：{watch.goal}</span>
+          <span className="btw-watch-meta">{watch.status === 'checking' ? '正在检查主线…' : `剩余约 ${watchRemainingMinutes} 分钟`}{watch.note ? ` · ${watch.note}` : ''}</span>
+        </div>
+        <button type="button" className="btw-watch-stop" onClick={() => stopWatch()}>停止盯梢</button>
+      </div> : <div className="btw-watch-controls">
+        <button type="button" className="btw-watch-open" onClick={() => { setWatchFormOpen(open => !open); setWatchError(''); }} aria-expanded={watchFormOpen}>
+          <Radar size={13} /> 自动接力盯梢
+        </button>
+        {watch.note && <span className={`btw-watch-note is-${watch.status}`} title={watch.note}>{watch.note}</span>}
+      </div>}
+      {watchFormOpen && !watch.active && <form className="btw-watch-form" onSubmit={event => { event.preventDefault(); startWatch(); }}>
+        <p className="btw-watch-form-note">开启后，主线每轮正常结束或出错、且没有待发队列时，旁支会自动检查，并在预算内替你排入下一步；每轮最多 1 条，关闭本窗口就停止。</p>
+        <textarea value={watchGoal} onChange={event => setWatchGoal(event.target.value)} rows={2} maxLength={1000} placeholder="盯梢目标，例如：把第 6 章的系统调用部分讲完，缺例子就补一个" aria-label="盯梢目标" />
+        <div className="btw-watch-fields">
+          <label>最多自动接力 <input type="number" min={1} max={10} value={watchRounds} onChange={event => setWatchRounds(Number(event.target.value))} aria-label="最多自动接力轮数" /> 轮</label>
+          <label>最长 <input type="number" min={1} max={120} value={watchMinutes} onChange={event => setWatchMinutes(Number(event.target.value))} aria-label="最长盯梢分钟" /> 分钟</label>
+          <button type="submit" className="btw-watch-start">开启</button>
+          <button type="button" onClick={() => { setWatchFormOpen(false); setWatchError(''); }}>取消</button>
+        </div>
+        {watchError && <div className="btw-watch-error" role="alert"><AlertCircle size={13} /><span>{watchError}</span></div>}
+      </form>}
+    </section>}
 
     <section className={`btw-live-bar is-${mainRun?.status || 'idle'}${liveOpen ? ' is-open' : ''}`} aria-label="主线实况">
       <button type="button" className="btw-live-toggle" aria-expanded={liveOpen} aria-label="切换主线实况详情" onClick={() => setLiveOpen(open => !open)}>
@@ -402,12 +557,13 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
     <main className="btw-window-messages" ref={scrollRef} onScroll={onScroll}>
       {messages.length === 0 ? <div className="btw-window-loading">{seed.prompt.trim() ? <><LoaderCircle size={16} className="spin" />正在准备旁支对话…</> : '在下方输入问题开始旁支对话；主线实况会在窗口中显示。'}</div> : <div className="messages">
         {messages.map(message => message.role === 'user'
-          ? <article key={message.id} className="message message-user">
+          ? <article key={message.id} className={`message message-user${message.auto ? ' is-auto' : ''}`}>
+            {message.auto && <span className="btw-auto-badge">自动接力</span>}
             {message.content}
             {message.images?.map(image => <img key={image.id} className="btw-window-image" src={promptImageUrl(image)} alt="提问附图" />)}
           </article>
-          : <article key={message.id} className="message message-assistant">
-            <div className="message-name"><Sparkles size={14} /> 旁支 Copilot</div>
+          : <article key={message.id} className={`message message-assistant${message.auto ? ' is-auto' : ''}`}>
+            <div className="message-name"><Sparkles size={14} /> 旁支 Copilot{message.auto && <span className="btw-auto-badge">自动接力</span>}</div>
             {message.thinking ? <div className={`message-thinking${expandedThinking[message.id] ? ' is-open' : ''}`}>
               <button type="button" className="message-thinking-toggle" aria-expanded={Boolean(expandedThinking[message.id])} onClick={() => setExpandedThinking(current => ({ ...current, [message.id]: !current[message.id] }))}>
                 <ChevronRight size={13} className="message-thinking-arrow" /><Brain size={13} />
@@ -425,7 +581,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
         {actions.map(action => <article key={action.id} className={`btw-action-card is-${action.status}`}>
           <span className="btw-action-icon">{action.status === 'done' ? <Check size={13} /> : <AlertCircle size={13} />}</span>
           <div className="btw-action-body">
-            <strong>{action.label}</strong>
+            <strong>{action.label}{action.auto && <span className="btw-auto-badge">自动</span>}</strong>
             <p>{action.summary}</p>
           </div>
         </article>)}
