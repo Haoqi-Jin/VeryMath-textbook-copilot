@@ -105,6 +105,9 @@ export function formatMainContext(context) {
   } else {
     lines.push('待发队列：空。');
   }
+  if (context.queue?.length && context.queueHold) {
+    lines.push('待发队列已按住；除非用户明确要求继续队列，否则不会自动发送。');
+  }
   if (context.messages?.length) {
     lines.push('最近的主线对话：');
     for (const message of context.messages.slice(-8)) {

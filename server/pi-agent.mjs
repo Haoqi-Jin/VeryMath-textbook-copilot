@@ -601,7 +601,9 @@ const BTW_CONTROL_ACTIONS = {
   main_queue_move: '调整主线队列顺序',
   main_pause: '暂停主线',
   main_resume: '继续主线',
+  main_continue_queue: '继续主线队列',
   main_stop: '停止主线',
+  main_stop_all: '停止全部并按住队列',
 };
 
 const BTW_TOOL_PROGRESS = {
@@ -617,7 +619,9 @@ const BTW_TOOL_PROGRESS = {
   main_queue_move: '正在调整主线队列顺序…',
   main_pause: '正在请求暂停主线…',
   main_resume: '正在让主线继续…',
+  main_continue_queue: '正在让主线继续队列…',
   main_stop: '正在停止主线…',
+  main_stop_all: '正在停止全部并按住队列…',
 };
 
 function btwToolResultText(result) {
@@ -693,11 +697,16 @@ ${mainContext}
       courseDir: context.courseDir,
     });
     const readTools = piTools.filter((tool) => BTW_READ_TOOL_NAMES.includes(tool.name));
+    // 主线从未运行过（或已重启）时，旁支仍可把消息排入主线；用旁支继承的当前上下文作为模板。
+    // 旁支问题本身不进入队列模板，历史与图片也不带入主线队列。
+    const { prompt: _btwPrompt, history: _btwHistory, images: _btwImages, branch: _btwBranch, ...fallbackBase } = request;
+    const fallbackRequest = { ...fallbackBase, prompt: '', history: [], images: undefined };
     const btwTools = createBtwTools({
       courseId: request.book.id,
       conversationId: request.conversationId || '',
       referenceIds: request.referenceIds || [],
       availableSkillIds: getSkillAvailability(status).filter((item) => item.available).map((item) => item.id),
+      fallbackRequest,
     });
     const tools = [...readTools, ...btwTools];
 

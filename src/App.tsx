@@ -79,7 +79,6 @@ export default function App() {
   const messagesRef = useRef<Message[]>(messages);
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   const queueDispatching = useRef(false);
-  const stopRequested = useRef(false);
   const [queueBusy, setQueueBusy] = useState(false);
   const { snapshot: mainRunSnapshot } = useMainRunHub(book?.id, reading.conversationId);
   const [selectedReferences, setSelectedReferences] = useState<CourseReference[]>([]);
@@ -128,6 +127,28 @@ export default function App() {
   const helpDialog = useRef<HTMLDialogElement>(null);
   const historyDialog = useRef<HTMLDialogElement>(null);
   const conversationChanging = useRef(false);
+  const handledDispatchVersion = useRef(0);
+  const dispatchBinding = useRef('');
+
+  // 主窗口是队列的唯一执行者。服务端只递增 dispatchVersion，不在旁支窗口里偷偷执行主线；
+  // 本窗口空闲时再认领队首。这样旁支发送、正常结束、主动停止、出错后继续都走同一条路径。
+  useEffect(() => {
+    const key = book?.id && reading.conversationId ? `${book.id}:${reading.conversationId}` : '';
+    if (dispatchBinding.current !== key) {
+      dispatchBinding.current = key;
+      handledDispatchVersion.current = 0;
+    }
+    const snapshot = mainRunSnapshot;
+    if (!snapshot || !key) return;
+    const version = snapshot.dispatchVersion || 0;
+    if (version <= handledDispatchVersion.current) return;
+    if (workspace.switching || busy || queueBusy || moving || conversationChanging.current || queueDispatching.current) return;
+    if (snapshot.otherConversationActive || snapshot.queueHold) return;
+    if (['running', 'pausing', 'paused', 'stopping'].includes(snapshot.status)) return;
+    if (!snapshot.queue.length) { handledDispatchVersion.current = version; return; }
+    handledDispatchVersion.current = version;
+    void drainMainQueue();
+  }, [mainRunSnapshot, book?.id, reading.conversationId, workspace.switching, busy, agentBusy, queueBusy, moving]);
 
   async function selectBook(next: Book) {
     if (busy || workspace.switching || conversationChanging.current) return;
@@ -239,7 +260,6 @@ export default function App() {
   }
   async function stopTask() {
     if (!controller.current) return;
-    stopRequested.current = true;
     setMessages(current => current.map(message => message.status === 'running' ? { ...message, progress: '正在停止主线…' } : message));
     if (book && reading.conversationId) {
       try { await controlMainRun(book.id, reading.conversationId, 'stop'); return; }
@@ -333,7 +353,6 @@ export default function App() {
   }
 
   async function executeSkillRequest(prepared: PreparedSkillRun, source?: 'user' | 'btw'): Promise<'done' | 'error' | 'stopped'> {
-    stopRequested.current = false;
     const abort = new AbortController();
     controller.current = abort;
     setBusy(true);
@@ -389,8 +408,7 @@ export default function App() {
     const prepared = prepareSkillRequest(skillId, prompt, scope, knowledgeGraphDetail, templateId, artifactOverride, pageRange, images, { ...options, includeHistory: true });
     if (!prepared) return;
     if (images.length && options.consumeComposerImages) { promptImagesRef.current = []; setPromptImages([]); }
-    const outcome = await executeSkillRequest(prepared);
-    if (outcome === 'done' && !stopRequested.current) await drainMainQueue();
+    await executeSkillRequest(prepared);
   }
 
   async function queueSkill(skillId: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: 'overview' | 'detailed', templateId?: string, artifactOverride?: Artifact, pageRange?: PageRange, images: PromptImage[] = [], options: SendSkillOptions = {}): Promise<boolean> {
@@ -400,7 +418,7 @@ export default function App() {
     try {
       await addMainQueueItem(book.id, reading.conversationId, prepared.request);
       if (images.length && options.consumeComposerImages) { promptImagesRef.current = []; setPromptImages([]); }
-      setToast('已排入待发送队列；主线当前任务正常结束后会按顺序发送。');
+      setToast('已排入待发送队列；主线当前任务结束或停止后会自动发送。');
       return true;
     } catch (error) {
       setToast(error instanceof Error ? error.message : '排入队列失败，请稍后重试。');
@@ -408,56 +426,52 @@ export default function App() {
     }
   }
 
-  async function drainMainQueue(options: { manual?: boolean } = {}) {
-    if (!book || queueDispatching.current) return;
-    if (options.manual) stopRequested.current = false;
+  async function drainMainQueue() {
+    if (!book || busy || queueDispatching.current || workspace.switching || conversationChanging.current) return;
     queueDispatching.current = true;
     try {
-      while (true) {
-        setQueueBusy(true);
-        // 让上一轮结束时的消息状态先提交，队列中的下一条要看到它的回答。
-        await new Promise(resolve => setTimeout(resolve, 40));
-        let claimed;
-        try {
-          claimed = await claimNextMainQueueItem(book.id, reading.conversationId);
-        } catch (error) {
-          if (options.manual) setToast(error instanceof Error ? error.message : '无法开始下一条待发送消息。');
-          break;
-        }
-        const item = claimed.item;
-        if (!item) break;
-        // 认领完成即进入普通运行态；排队项在运行中仍可在主窗口修改、移动或删除。
-        setQueueBusy(false);
-        if (item.source === 'btw') setToast(`正在处理旁支排入的消息：${item.prompt.slice(0, 40)}`);
-        const { branch: _branch, ...rest } = item.request;
-        const request: SkillRequest = {
-          ...rest,
-          conversationId: reading.conversationId,
-          history: messagesRef.current.filter(message => message.status !== 'error' && message.status !== 'stopped')
-            .map(({ role, content }) => ({ role, content })),
-        };
-        const range = request.scope === 'range' && request.pageRange ? `【教材 PDF 第 ${request.pageRange.start}–${request.pageRange.end} 页】\n` : '';
-        const imageCount = request.images?.length || 0;
-        const prepared: PreparedSkillRun = {
-          request,
-          submittedPrompt: `${range}${request.prompt}${imageCount ? `\n[附图 ${imageCount} 张]` : ''}`,
-          requestSnapshot: {
-            skillId: request.skillId, prompt: request.prompt, scope: request.scope, page: request.page,
-            referenceIds: request.referenceIds || [], selectedText: request.selectedText, pageText: request.pageText,
-            thinkingLevel: request.thinkingLevel, imageCount,
-            ...(request.pageRange ? { pageRange: request.pageRange } : {}),
-            ...(request.knowledgeGraphDetail ? { knowledgeGraphDetail: request.knowledgeGraphDetail } : {}),
-            ...(request.templateId ? { templateId: request.templateId } : {}),
-            ...(request.artifact ? { artifactId: request.artifact.id } : {}),
-          },
-          references: (request.referenceTitles?.length
-            ? request.referenceTitles.filter(reference => request.referenceIds?.includes(reference.id))
-            : selectedReferences.filter(reference => request.referenceIds?.includes(reference.id)))
-            .map(({ id, title, url }) => ({ id, title, url })),
-        };
-        const outcome = await executeSkillRequest(prepared, item.source);
-        if (outcome !== 'done' || stopRequested.current) break;
+      setQueueBusy(true);
+      // 让上一轮结束时的消息状态先提交，队列中的下一条要看到它的回答。
+      await new Promise(resolve => setTimeout(resolve, 40));
+      let claimed;
+      try {
+        claimed = await claimNextMainQueueItem(book.id, reading.conversationId);
+      } catch (error) {
+        setToast(error instanceof Error ? error.message : '无法开始下一条待发送消息。');
+        return;
       }
+      const item = claimed.item;
+      if (!item) return;
+      // 认领完成即进入普通运行态；排队项在运行中仍可在主窗口修改、移动或删除。
+      setQueueBusy(false);
+      if (item.source === 'btw') setToast(`正在处理旁支排入的消息：${item.prompt.slice(0, 40)}`);
+      const { branch: _branch, ...rest } = item.request;
+      const request: SkillRequest = {
+        ...rest,
+        conversationId: reading.conversationId,
+        history: messagesRef.current.filter(message => message.status !== 'error' && message.status !== 'stopped')
+          .map(({ role, content }) => ({ role, content })),
+      };
+      const range = request.scope === 'range' && request.pageRange ? `【教材 PDF 第 ${request.pageRange.start}–${request.pageRange.end} 页】\n` : '';
+      const imageCount = request.images?.length || 0;
+      const prepared: PreparedSkillRun = {
+        request,
+        submittedPrompt: `${range}${request.prompt}${imageCount ? `\n[附图 ${imageCount} 张]` : ''}`,
+        requestSnapshot: {
+          skillId: request.skillId, prompt: request.prompt, scope: request.scope, page: request.page,
+          referenceIds: request.referenceIds || [], selectedText: request.selectedText, pageText: request.pageText,
+          thinkingLevel: request.thinkingLevel, imageCount,
+          ...(request.pageRange ? { pageRange: request.pageRange } : {}),
+          ...(request.knowledgeGraphDetail ? { knowledgeGraphDetail: request.knowledgeGraphDetail } : {}),
+          ...(request.templateId ? { templateId: request.templateId } : {}),
+          ...(request.artifact ? { artifactId: request.artifact.id } : {}),
+        },
+        references: (request.referenceTitles?.length
+          ? request.referenceTitles.filter(reference => request.referenceIds?.includes(reference.id))
+          : selectedReferences.filter(reference => request.referenceIds?.includes(reference.id)))
+          .map(({ id, title, url }) => ({ id, title, url })),
+      };
+      await executeSkillRequest(prepared, item.source);
     } finally {
       queueDispatching.current = false;
       setQueueBusy(false);
@@ -470,10 +484,24 @@ export default function App() {
     catch (error) { setToast(error instanceof Error ? error.message : '暂停主线失败，请稍后重试。'); }
   }
 
+  async function stopAllMainRun() {
+    if (!book) return;
+    try { await controlMainRun(book.id, reading.conversationId, 'stop-all'); }
+    catch (error) { setToast(error instanceof Error ? error.message : '停止全部失败，请稍后重试。'); }
+  }
+
   async function resumeMainRun() {
     if (!book) return;
     try { await controlMainRun(book.id, reading.conversationId, 'resume'); }
     catch (error) { setToast(error instanceof Error ? error.message : '继续主线失败，请稍后重试。'); }
+  }
+
+  async function continueMainQueue() {
+    if (!book) return;
+    try {
+      await controlMainRun(book.id, reading.conversationId, 'continue-queue');
+      setToast('已请求继续待发送队列。');
+    } catch (error) { setToast(error instanceof Error ? error.message : '继续队列失败，请稍后重试。'); }
   }
 
   async function editQueuedItem(id: string, prompt: string): Promise<boolean> {
@@ -568,7 +596,6 @@ export default function App() {
   // 原地重新生成某条回答：复用当时保存的请求快照，替换这条 assistant 消息的内容。
   async function regenerateAnswer(assistantId: string) {
     if (!book || busy || workspace.switching || conversationChanging.current || queueDispatching.current) return;
-    stopRequested.current = false;
     const index = messages.findIndex(message => message.id === assistantId);
     if (index < 0) return;
     const target = messages[index];
@@ -619,7 +646,6 @@ export default function App() {
       ...(requestedArtifact ? { artifactId: requestedArtifact.id } : {}),
     };
     const abort = new AbortController(); controller.current = abort; setBusy(true); setMobileView('copilot');
-    let completedNormally = false;
     setMessages(current => current.map(message => message.id === target.id
       ? { ...message, content: '', thinking: undefined, artifacts: undefined, status: 'running', startedAt: Date.now(), progress: '正在重新生成…', request: nextSnapshot }
       : message));
@@ -636,7 +662,7 @@ export default function App() {
           const artifact = event.artifact;
           setArtifacts(current => [...current.filter(item => item.id !== artifact.id), artifact]); openArtifact(artifact);
         }
-        if (event.type === 'done') { completedNormally = true; setToast('这条回答已重新生成。'); }
+        if (event.type === 'done') setToast('这条回答已重新生成。');
         setMessages(current => current.map(message => {
           if (message.id !== target.id) return message;
           if (event.type === 'progress') return { ...message, progress: event.message };
@@ -653,7 +679,6 @@ export default function App() {
       if (abort.signal.aborted) setMessages(current => current.map(message => message.id === target.id && message.status === 'running' ? { ...message, status: 'stopped', progress: '已停止。' } : message));
       else if (controller.current === abort) setMessages(current => current.map(message => message.id === target.id ? { ...message, status: 'error', progress: error instanceof Error ? error.message : '学习工具暂时无法连接。' } : message));
     } finally { if (controller.current === abort) { controller.current = null; setBusy(false); } }
-    if (completedNormally && !stopRequested.current) await drainMainQueue();
   }
 
   // 旁支对话：沿用主线当前范围/选文/资料/图片与历史，固定为自由问答，结果只留在 btw state 里。
@@ -789,7 +814,7 @@ export default function App() {
 
   const activeMainRun = mainRunSnapshot?.run;
   const latestControlActivity = activeMainRun
-    ? mainRunSnapshot?.activities.filter(activity => ['pause', 'resume', 'stop', 'queue.add', 'queue.edit', 'queue.remove', 'queue.move', 'queue.claim'].includes(activity.action) && activity.at >= activeMainRun.startedAt).at(-1)
+    ? mainRunSnapshot?.activities.filter(activity => ['pause', 'resume', 'stop', 'stop-all', 'queue.continue', 'queue.add', 'queue.edit', 'queue.remove', 'queue.move', 'queue.claim'].includes(activity.action) && activity.at >= activeMainRun.startedAt).at(-1)
     : undefined;
   const mainControlNotice = latestControlActivity?.actor === 'btw' ? latestControlActivity.text : '';
 
@@ -854,7 +879,7 @@ export default function App() {
         </> : <div className="boot-state">{bootError ? <><BookOpen size={36} /><h2>先打开一本教材</h2><p>{bootError}</p><button className="primary-button" onClick={() => fileInput.current?.click()}><Upload size={16} />导入 PDF</button></> : <><LoaderCircle className="spin" size={28} /><p>正在准备你的课程空间…</p></>}</div>}
       </main>
 
-      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); setPaneFocus(current => current === 'copilot' ? null : current); }} onShowReferences={() => { selectReadingTab('references'); setContextArtifactId(null); setMobileView('reader'); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || queueBusy || workspace.switching || moving} running={agentBusy} images={promptImages} onAddImage={addPromptImage} onRemoveImage={removePromptImage} thinkingLevel={thinkingLevel} onThinkingLevel={setThinkingLevel} model={agentStatus?.config.model || ''} models={agentStatus?.models || []} onModelChange={changeModel} btw={btw} btwBusy={btwBusy} onBtw={(prompt, context) => void runBtw(prompt, context)} onCloseBtw={() => { btwController.current?.abort(); btwController.current = null; setBtwBusy(false); setBtw(null); }} onSend={(id, prompt, scope, detail, template, range, images) => void sendSkill(id, prompt, scope, detail, template, undefined, range, images, { consumeComposerImages: true })} onQueue={(id, prompt, scope, detail, template, range, images) => queueSkill(id, prompt, scope, detail, template, undefined, range, images, { consumeComposerImages: true })} mainQueue={mainRunSnapshot?.queue || []} mainStatus={mainRunSnapshot?.status || 'idle'} mainControlNotice={mainControlNotice} queueOpsBusy={queueBusy || workspace.switching || moving} onPause={pauseMainRun} onResume={resumeMainRun} onContinueQueue={() => void drainMainQueue({ manual: true })} onLoadQueuePrompt={loadQueuePrompt} onEditQueue={editQueuedItem} onRemoveQueue={id => void removeQueuedItem(id)} onMoveQueue={(id, toIndex) => void moveQueuedItem(id, toIndex)} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onRegenerate={id => void regenerateAnswer(id)} onSettings={() => setShowSettings(true)} copilotFocused={paneFocus === 'copilot'} onToggleCopilotFocus={() => setPaneFocus(current => current === 'copilot' ? null : 'copilot')} />}
+      {book && <CopilotPanel references={selectedReferences} referenceQuestionId={referenceQuestionId} scale={workspace.settings?.copilotScale ?? 1} onScale={next => void workspace.savePreferences({ copilotScale: next }).catch(() => { })} onRemoveReference={id => setSelectedReferences(current => current.filter(item => item.id !== id))} book={book} page={page} chapter={chapter} selectedText={selectedText} onClearSelection={clearSelection} onShowTextbook={() => { setActiveTab('textbook'); setMobileView('reader'); setPaneFocus(current => current === 'copilot' ? null : current); }} onShowReferences={() => { selectReadingTab('references'); setContextArtifactId(null); setMobileView('reader'); }} contextArtifact={contextArtifact} onClearArtifact={() => setContextArtifactId(null)} skills={skills} messages={messages} busy={busy || queueBusy || workspace.switching || moving} running={agentBusy} images={promptImages} onAddImage={addPromptImage} onRemoveImage={removePromptImage} thinkingLevel={thinkingLevel} onThinkingLevel={setThinkingLevel} model={agentStatus?.config.model || ''} models={agentStatus?.models || []} onModelChange={changeModel} btw={btw} btwBusy={btwBusy} onBtw={(prompt, context) => void runBtw(prompt, context)} onCloseBtw={() => { btwController.current?.abort(); btwController.current = null; setBtwBusy(false); setBtw(null); }} onSend={(id, prompt, scope, detail, template, range, images) => void sendSkill(id, prompt, scope, detail, template, undefined, range, images, { consumeComposerImages: true })} onQueue={(id, prompt, scope, detail, template, range, images) => queueSkill(id, prompt, scope, detail, template, undefined, range, images, { consumeComposerImages: true })} mainQueue={mainRunSnapshot?.queue || []} mainQueueHold={mainRunSnapshot?.queueHold} mainStatus={mainRunSnapshot?.status || 'idle'} mainControlNotice={mainControlNotice} queueOpsBusy={queueBusy || workspace.switching || moving} onPause={pauseMainRun} onResume={resumeMainRun} onContinueQueue={() => void continueMainQueue()} onStopAllQueue={() => void stopAllMainRun()} onLoadQueuePrompt={loadQueuePrompt} onEditQueue={editQueuedItem} onRemoveQueue={id => void removeQueuedItem(id)} onMoveQueue={(id, toIndex) => void moveQueuedItem(id, toIndex)} onStop={stopTask} onReset={() => void newConversation()} onHistory={() => void openHistory()} onArtifact={openArtifact} onRegenerate={id => void regenerateAnswer(id)} onSettings={() => setShowSettings(true)} copilotFocused={paneFocus === 'copilot'} onToggleCopilotFocus={() => setPaneFocus(current => current === 'copilot' ? null : 'copilot')} />}
     </div>
 
     <dialog className="settings-dialog" ref={settingsDialog} onCancel={() => setShowSettings(false)} onClick={event => { if (event.target === event.currentTarget) setShowSettings(false); }}>

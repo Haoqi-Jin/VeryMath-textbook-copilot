@@ -1,22 +1,24 @@
 import { useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Clock3, ListOrdered, Pencil, Play, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Clock3, ListOrdered, Pencil, Play, Square, Trash2, X } from 'lucide-react';
 import type { MainRunQueueItem, MainRunStatus } from '../lib/main-run';
 
 interface Props {
   items: MainRunQueueItem[];
   status: MainRunStatus;
+  held?: boolean;
   busy: boolean;
   onLoadPrompt: (id: string) => Promise<string>;
   onEdit: (id: string, prompt: string) => Promise<boolean>;
   onRemove: (id: string) => void;
   onMove: (id: string, toIndex: number) => void;
   onContinue: () => void;
+  onStopAll?: () => void;
 }
 
 const ACTIVE_STATUSES: MainRunStatus[] = ['running', 'pausing', 'paused', 'stopping'];
 
 // 主线输入框上方的待发送队列。只管理本次运行顺序，不在这里展示主干进度。
-export default function MainQueue({ items, status, busy, onLoadPrompt, onEdit, onRemove, onMove, onContinue }: Props) {
+export default function MainQueue({ items, status, held = false, busy, onLoadPrompt, onEdit, onRemove, onMove, onContinue, onStopAll }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [loadingId, setLoadingId] = useState<string | null>(null);
@@ -55,12 +57,14 @@ export default function MainQueue({ items, status, busy, onLoadPrompt, onEdit, o
     <div className="main-queue-head">
       <span className="main-queue-title"><ListOrdered size={14} />待发送 <b>{items.length}</b></span>
       <span className="main-queue-hint">
-        {status === 'paused' ? '主线已暂停，恢复后继续处理'
-          : status === 'pausing' ? '已请求暂停；当前步骤结束后停住，恢复后继续处理'
-            : status === 'stopping' ? '正在停止；停止后不会自动继续，队列会保留'
-              : active ? '当前任务正常结束后自动发送' : '主线不在运行中，点“继续队列”开始'}
+        {held ? '队列已暂停，点“继续队列”开始处理'
+          : status === 'paused' ? '主线已暂停，恢复后继续处理'
+            : status === 'pausing' ? '已请求暂停；当前步骤结束后停住，恢复后继续处理'
+              : status === 'stopping' ? '正在停止；队列会在停止后自动继续'
+                : active ? '当前任务结束或停止后自动发送' : '主线不在运行中，点“继续队列”开始'}
       </span>
-      {!active && <button type="button" className="main-queue-continue" disabled={busy} onClick={onContinue}><Play size={12} />{busy ? '处理中…' : '继续队列'}</button>}
+      {(!active || held) && <button type="button" className="main-queue-continue" disabled={busy} onClick={onContinue}><Play size={12} />{busy ? '处理中…' : '继续队列'}</button>}
+      {active && !held && onStopAll && <button type="button" className="main-queue-stop-all" disabled={busy} onClick={() => { if (window.confirm('确定停止当前主线，并按住后续待发送队列吗？\n\n当前步骤会被打断；停止后不会自动继续队列。')) onStopAll(); }} title="停止当前主线并按住队列，停止后不会自动继续"><Square size={12} />停止全部</button>}
     </div>
     {error && <div className="main-queue-error">{error}</div>}
     <ol className="main-queue-list">

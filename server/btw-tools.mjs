@@ -19,7 +19,7 @@ function errorResult(prefix, error) {
   };
 }
 
-export function createBtwTools({ courseId, conversationId, referenceIds = [], availableSkillIds = [] }) {
+export function createBtwTools({ courseId, conversationId, referenceIds = [], availableSkillIds = [], fallbackRequest = null }) {
   const mainStatusTool = defineTool({
     name: 'main_status',
     label: '查看主线实况',
@@ -130,9 +130,10 @@ export function createBtwTools({ courseId, conversationId, referenceIds = [], av
   const queueAddTool = defineTool({
     name: 'main_queue_add',
     label: '排入主线队列',
-    description: '把一条新消息排入主线的待发送队列。主线当前任务正常结束后，主窗口会按顺序发送。'
+    description: '把一条新消息排入主线的待发送队列。主线正在运行时，当前任务结束或停止后会自动按顺序发送；'
+      + '主线空闲时，排入后会立即请求主窗口开始处理（出错后暂停的队列也会被唤醒）。'
       + '只有用户明确要求你安排下一步，或用户同意你的建议时才调用；不要自行排入。'
-      + '每条消息会保留当前主线的范围、页码、选文和资料上下文；旁支排入的消息不带图片。'
+      + '每条消息会保留主线的范围、页码、选文和资料上下文；旁支排入的消息不带图片。'
       + `如果用户要求产出课件、题目等主线工具任务，可选择对应的 skillId。${skillHint}`,
     parameters: Type.Object({
       prompt: Type.String({ description: '要排入主线的完整消息，写成用户会对主线说的话' }),
@@ -140,7 +141,9 @@ export function createBtwTools({ courseId, conversationId, referenceIds = [], av
     }),
     execute: async (_toolCallId, params) => {
       try {
-        const template = mainRunHub.getQueueRequestTemplate(courseId, conversationId);
+        const before = mainRunHub.snapshot(courseId, conversationId);
+        const wasActive = ['running', 'pausing', 'paused', 'stopping'].includes(before.status);
+        const template = mainRunHub.getQueueRequestTemplate(courseId, conversationId, fallbackRequest);
         const skillId = params.skillId?.trim();
         if (skillId && !availableSkillIds.includes(skillId)) {
           return errorResult('排入主线失败', new Error(`主线当前不能使用操作 ${skillId}。${skillHint}`));
@@ -150,11 +153,23 @@ export function createBtwTools({ courseId, conversationId, referenceIds = [], av
           courseId, conversationId, actor: 'btw',
           item: { prompt: params.prompt, request },
         });
-        const snapshot = mainRunHub.snapshot(courseId, conversationId);
+        let snapshot = mainRunHub.snapshot(courseId, conversationId);
+        let startNote = '等主线当前任务结束或停止后会自动按顺序处理。';
+        if (!wasActive && !snapshot.otherConversationActive) {
+          try {
+            mainRunHub.requestContinue(courseId, conversationId, 'btw');
+            startNote = '主线已空闲，已请求主窗口立即开始处理。';
+          } catch {
+            // 消息已排入；竞态下另一个对话恰好开始运行，不应把已成功的排队报成失败。
+            startNote = '已排入；主线当前正在另一个对话中运行，等它结束后可在主窗口点“继续队列”。';
+          }
+          snapshot = mainRunHub.snapshot(courseId, conversationId);
+        } else if (!wasActive && snapshot.otherConversationActive) {
+          startNote = '主线正在另一个对话中运行，等它结束后可在主窗口点“继续队列”。';
+        }
         const index = snapshot.queue.findIndex(entry => entry.id === item.id);
-        return textResult(`已排入主线队列${index >= 0 ? `，排在第 ${index + 1} 位` : ''}：“${item.prompt.slice(0, 80)}”。`
-          + '等主线当前任务正常结束后会按顺序处理；如果主线停止或出错，需要用户决定是否继续。',
-        { id: item.id, index: index >= 0 ? index : undefined, source: 'btw', contextSummary: item.contextSummary });
+        return textResult(`已排入主线队列${index >= 0 ? `，排在第 ${index + 1} 位` : ''}：“${item.prompt.slice(0, 80)}”。${startNote}`,
+          { id: item.id, index: index >= 0 ? index : undefined, source: 'btw', contextSummary: item.contextSummary });
       } catch (error) {
         return errorResult('排入主线失败', error);
       }
@@ -249,23 +264,70 @@ export function createBtwTools({ courseId, conversationId, referenceIds = [], av
     },
   });
 
-  const stopTool = defineTool({
-    name: 'main_stop',
-    label: '停止主线',
-    description: '立即中止当前主线任务。这会中断正在进行的模型输出或工具调用，停止后不会自动继续队列。'
-      + '只有用户明确说“停止主线”或明确同意停止时才调用；用户只是询问是否应该停止、或问会发生什么时，不要执行。',
+  const continueQueueTool = defineTool({
+    name: 'main_continue_queue',
+    label: '继续主线队列',
+    description: '让主线开始处理当前待发送队列，并解除“队列已暂停”的状态。'
+      + '主线空闲时立即开始；主线正在运行时，当前任务结束或停止后继续。只有用户明确要求继续/发送队列时才调用；'
+      + '主线正在运行且没有暂停时不要调用。',
     parameters: Type.Object({}),
     execute: async () => {
       try {
+        const before = mainRunHub.snapshot(courseId, conversationId);
+        if (!before.queue.length) {
+          return errorResult('继续主线队列失败', new Error('待发送队列为空。'));
+        }
+        mainRunHub.requestContinue(courseId, conversationId, 'btw');
+        const after = mainRunHub.snapshot(courseId, conversationId);
+        const active = ['running', 'pausing', 'paused', 'stopping'].includes(after.status);
+        return textResult(active
+          ? '已解除队列暂停；主线当前任务结束或停止后会自动继续处理队列。'
+          : '已请求继续；主窗口会立即开始处理队首消息。',
+          { status: after.status, queue: after.queue.length });
+      } catch (error) {
+        return errorResult('继续主线队列失败', error);
+      }
+    },
+  });
+
+  const stopTool = defineTool({
+    name: 'main_stop',
+    label: '停止主线',
+    description: '立即中止当前主线任务。这会中断正在进行的模型输出或工具调用；停止后，待发送队列会自动继续。'
+      + '只有用户明确说“停止主线”或明确同意停止时才调用；用户只是询问是否应该停止、或问会发生什么时，不要执行。'
+      + '如果用户想同时停住后续队列，改用 main_stop_all。',
+    parameters: Type.Object({}),
+    execute: async () => {
+      try {
+        const snapshot = mainRunHub.snapshot(courseId, conversationId);
         mainRunHub.stop(courseId, conversationId, 'btw');
-        return textResult('已立即停止主线；未发送的队列会保留，是否继续由用户决定。', { status: 'stopping' });
+        return textResult(snapshot.queue.length
+          ? '已立即停止当前主线；未发送的队列会在停止后自动开始处理。'
+          : '已立即停止主线。', { status: 'stopping' });
       } catch (error) {
         return errorResult('停止主线失败', error);
       }
     },
   });
 
-  return [mainStatusTool, readArtifactTool, readReferenceTool, queueAddTool, queueEditTool, queueRemoveTool, queueMoveTool, pauseTool, resumeTool, stopTool];
+  const stopAllTool = defineTool({
+    name: 'main_stop_all',
+    label: '停止全部并按住队列',
+    description: '立即中止当前主线任务，同时把待发送队列按住，停止后不会自动继续。'
+      + '只有用户明确说“停止全部”“全部停下来，队列也别继续了”时才调用；'
+      + '如果用户只想停当前任务、后续队列继续，用 main_stop，不要用这个。',
+    parameters: Type.Object({}),
+    execute: async () => {
+      try {
+        mainRunHub.stopAll(courseId, conversationId, 'btw');
+        return textResult('已立即停止当前主线，并把待发送队列按住；需要时可在主窗口或旁支点“继续队列”。', { queueHold: true });
+      } catch (error) {
+        return errorResult('停止全部失败', error);
+      }
+    },
+  });
+
+  return [mainStatusTool, readArtifactTool, readReferenceTool, queueAddTool, queueEditTool, queueRemoveTool, queueMoveTool, pauseTool, resumeTool, continueQueueTool, stopTool, stopAllTool];
 }
 
 // 供 pi-agent 判断旁支应加载哪些只读教材工具。

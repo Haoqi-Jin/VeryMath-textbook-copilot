@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MainRunHub, summarizeToolArgs } from '../server/main-run-hub.mjs';
+import { formatMainContext } from '../server/btw-context.mjs';
 
 const COURSE = 'course-1';
 const CONVERSATION = 'conversation-1';
@@ -66,4 +67,102 @@ test('主线快照给出真实工具名、参数摘要和失败状态', () => {
     '第 31 页 · 附原页图片 · 真题.pdf',
     'command: node read.mjs --token [已隐藏]',
   ]);
+});
+
+function queueItem(prompt = '继续下一步') {
+  return { prompt, request: { ...baseRequest(), prompt: '' } };
+}
+
+test('主线正常结束和主动停止后都会唤醒待发送队列，出错时先按住', () => {
+  const hub = new MainRunHub();
+  begin(hub);
+  hub.addQueueItem({
+    courseId: COURSE, conversationId: CONVERSATION, actor: 'user',
+    item: queueItem(),
+  });
+  const before = hub.snapshot(COURSE, CONVERSATION);
+  assert.equal(before.queue.length, 1);
+  assert.equal(before.dispatchVersion, 0);
+  assert.equal(before.queueHold, false);
+
+  hub.finishRun('run-1', { status: 'stopped' });
+  let snapshot = hub.snapshot(COURSE, CONVERSATION);
+  assert.equal(snapshot.dispatchVersion, 1);
+  assert.equal(snapshot.queueHold, false);
+
+  begin(hub, 'run-2');
+  hub.finishRun('run-2', { status: 'error', error: '模拟失败' });
+  snapshot = hub.snapshot(COURSE, CONVERSATION);
+  assert.equal(snapshot.dispatchVersion, 1, '出错时不能自动拉起下一条');
+  assert.equal(snapshot.queueHold, true);
+
+  hub.requestContinue(COURSE, CONVERSATION, 'user');
+  snapshot = hub.snapshot(COURSE, CONVERSATION);
+  assert.equal(snapshot.queueHold, false);
+  assert.equal(snapshot.dispatchVersion, 2);
+});
+
+test('停止全部先按住队列，再中止当前任务；之后可显式继续', () => {
+  const hub = new MainRunHub();
+  const { controller } = begin(hub);
+  hub.addQueueItem({
+    courseId: COURSE, conversationId: CONVERSATION, actor: 'user',
+    item: queueItem('排队的下一步'),
+  });
+  hub.stopAll(COURSE, CONVERSATION, 'user');
+  assert.equal(controller.signal.aborted, true);
+  let snapshot = hub.snapshot(COURSE, CONVERSATION);
+  assert.equal(snapshot.queueHold, true);
+  assert.equal(snapshot.status, 'stopping');
+
+  hub.finishRun('run-1', { status: 'stopped' });
+  snapshot = hub.snapshot(COURSE, CONVERSATION);
+  assert.equal(snapshot.dispatchVersion, 0, '停止全部后继续跑的就不会自动发');
+
+  hub.requestContinue(COURSE, CONVERSATION, 'user');
+  snapshot = hub.snapshot(COURSE, CONVERSATION);
+  assert.equal(snapshot.queueHold, false);
+  assert.equal(snapshot.dispatchVersion, 1);
+});
+
+test('主线空闲时旁支也能直接排入，队列立即获得派发信号', () => {
+  const hub = new MainRunHub();
+  hub.addQueueItem({
+    courseId: COURSE, conversationId: CONVERSATION, actor: 'btw',
+    item: queueItem('旁支安排的任务'),
+  });
+  const snapshot = hub.snapshot(COURSE, CONVERSATION);
+  assert.equal(snapshot.status, 'idle');
+  assert.equal(snapshot.queue.length, 1);
+  assert.equal(snapshot.queue[0].source, 'btw');
+  assert.equal(snapshot.dispatchVersion, 1);
+});
+
+test('旁支上下文会明确告知队列已被按住', () => {
+  const text = formatMainContext({
+    status: 'error', run: null, messages: [], artifacts: [], activities: [], queueHold: true,
+    queue: [{ id: 'queue-1', source: 'btw', prompt: '继续下一章', contextSummary: '第 6 章' }],
+  });
+  assert.match(text, /待发队列已按住/);
+  assert.match(text, /1\. \[旁支\] 继续下一章/);
+});
+
+test('空闲排队模板优先沿用上次主线上下文，没有运行时使用旁支继承上下文', () => {
+  const hub = new MainRunHub();
+  const fallback = { ...baseRequest(), branch: true, prompt: '旁支问题', history: [{ role: 'user', content: '旧历史' }], images: [{ mimeType: 'image/png', data: 'AA==' }] };
+  const template = hub.getQueueRequestTemplate(COURSE, CONVERSATION, fallback);
+  assert.equal(template.prompt, '');
+  assert.equal(template.branch, undefined);
+  assert.deepEqual(template.history, []);
+  assert.equal(template.images, undefined);
+  assert.equal(template.book.id, COURSE);
+
+  begin(hub, 'run-9');
+  hub.noteTurnStart('run-9');
+  const fromActive = hub.getQueueRequestTemplate(COURSE, CONVERSATION, fallback);
+  assert.equal(fromActive.book.id, COURSE);
+  hub.finishRun('run-9', { status: 'completed' });
+  const fromLast = hub.getQueueRequestTemplate(COURSE, CONVERSATION, fallback);
+  assert.equal(fromLast.book.id, COURSE);
+  assert.equal(fromLast.branch, undefined);
 });

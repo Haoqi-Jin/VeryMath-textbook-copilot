@@ -349,10 +349,12 @@ async function handleApi(req, res, next) {
   if (pathname === '/api/main-run/control') {
     const body = await readJsonBody(req);
     const { courseId, conversationId } = mainRunBody(body);
-    if (!['pause', 'resume', 'stop'].includes(body.action)) throw new HttpError(400, '未知的主线控制命令。');
+    if (!['pause', 'resume', 'stop', 'stop-all', 'continue-queue'].includes(body.action)) throw new HttpError(400, '未知的主线控制命令。');
     const actor = body.actor === 'btw' ? 'btw' : 'user';
     if (body.action === 'pause') mainRunHub.requestPause(courseId, conversationId, actor);
     else if (body.action === 'resume') mainRunHub.resume(courseId, conversationId, actor);
+    else if (body.action === 'continue-queue') mainRunHub.requestContinue(courseId, conversationId, actor);
+    else if (body.action === 'stop-all') mainRunHub.stopAll(courseId, conversationId, actor);
     else mainRunHub.stop(courseId, conversationId, actor);
     return sendJson(res, 200, mainRunHub.snapshot(courseId, conversationId));
   }

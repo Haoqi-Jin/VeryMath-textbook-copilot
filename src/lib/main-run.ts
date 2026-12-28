@@ -39,7 +39,7 @@ export interface ClaimedMainQueueItem extends MainRunQueueItem {
   request: SkillRequest;
 }
 
-export type MainRunControlAction = 'pause' | 'resume' | 'stop';
+export type MainRunControlAction = 'pause' | 'resume' | 'stop' | 'stop-all' | 'continue-queue';
 
 export interface MainRunActivity {
   id: string;
@@ -75,6 +75,8 @@ export interface MainRunSnapshot {
   status: MainRunStatus;
   run: MainRunInfo | null;
   queue: MainRunQueueItem[];
+  queueHold: boolean;
+  dispatchVersion: number;
   activities: MainRunActivity[];
   otherConversationActive: boolean;
   sequence: number;

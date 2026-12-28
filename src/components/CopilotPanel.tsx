@@ -101,8 +101,8 @@ interface Props {
   skills: SkillInfo[]; messages: Message[]; busy: boolean; running: boolean; images: PromptImage[]; onAddImage: (image: PromptImage) => void; onRemoveImage: (id: string) => void;
   onSend: (id: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: KnowledgeGraphDetail, templateId?: string, pageRange?: PageRange, images?: PromptImage[]) => void;
   onQueue?: (id: SkillId, prompt: string, scope: Scope, knowledgeGraphDetail?: KnowledgeGraphDetail, templateId?: string, pageRange?: PageRange, images?: PromptImage[]) => Promise<boolean>;
-  mainQueue?: MainRunQueueItem[]; mainStatus?: MainRunStatus; mainControlNotice?: string; queueOpsBusy?: boolean;
-  onPause?: () => void; onResume?: () => void; onContinueQueue?: () => void;
+  mainQueue?: MainRunQueueItem[]; mainQueueHold?: boolean; mainStatus?: MainRunStatus; mainControlNotice?: string; queueOpsBusy?: boolean;
+  onPause?: () => void; onResume?: () => void; onContinueQueue?: () => void; onStopAllQueue?: () => void;
   onLoadQueuePrompt?: (id: string) => Promise<string>;
   onEditQueue?: (id: string, prompt: string) => Promise<boolean>; onRemoveQueue?: (id: string) => void; onMoveQueue?: (id: string, toIndex: number) => void;
   thinkingLevel: ThinkingLevel; onThinkingLevel: (next: ThinkingLevel) => void;
@@ -385,17 +385,19 @@ export default function CopilotPanel(props: Props) {
     <div className="composer-area">
       {props.running && props.mainStatus === 'pausing' && <p className="composer-queue-note is-control" role="status">正在等待当前助手步骤结束，随后暂停；需要立刻停住请按停止。</p>}
       {props.running && props.mainStatus === 'paused' && <p className="composer-queue-note is-control" role="status">主线已暂停。已经读过的教材、工具结果和当前回答都会保留；点继续按钮从同一会话接着跑。</p>}
-      {props.running && props.mainStatus === 'stopping' && <p className="composer-queue-note is-control" role="status">正在停止主线；队列会保留，停止后不会自动继续。</p>}
+      {props.running && props.mainStatus === 'stopping' && <p className="composer-queue-note is-control" role="status">正在停止主线；队列会在停止后自动继续。</p>}
       {props.mainControlNotice && <p className="composer-queue-note is-control" role="status">{props.mainControlNotice}</p>}
       <MainQueue
         items={props.mainQueue || []}
         status={props.mainStatus || 'idle'}
+        held={Boolean(props.mainQueueHold)}
         busy={Boolean(props.queueOpsBusy)}
         onLoadPrompt={props.onLoadQueuePrompt || (async () => { throw new Error('队列操作暂不可用。'); })}
         onEdit={props.onEditQueue || (async () => false)}
         onRemove={props.onRemoveQueue || (() => {})}
         onMove={props.onMoveQueue || (() => {})}
         onContinue={() => props.onContinueQueue?.()}
+        onStopAll={props.onStopAllQueue}
       />
       {props.references.length > 0 && <div className="composer-references" aria-label="本轮参考的教材与资料">
         <span title={book.title}>教材</span>
@@ -488,7 +490,7 @@ export default function CopilotPanel(props: Props) {
               onClick={props.mainStatus === 'running' ? props.onPause : props.onResume}
               aria-label={props.mainStatus === 'running' ? '在当前步骤结束后暂停主线' : props.mainStatus === 'paused' ? '继续主线' : '取消暂停'}
               title={props.mainStatus === 'running' ? '在当前助手步骤结束后暂停，不打断正在输出的内容' : props.mainStatus === 'paused' ? '从同一个会话继续主线' : '取消已请求的暂停，继续运行'}
-            >{props.mainStatus === 'running' ? <Pause size={14} /> : <Play size={14} />}</button>}<button className="send-button" onClick={props.onStop} aria-label="停止任务" title="立即停止主线"><Square size={15} fill="currentColor" /></button></> : <button className="send-button" onClick={submit} disabled={busy || (slashMenuOpen && filteredCommands.length > 0) || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
+            >{props.mainStatus === 'running' ? <Pause size={14} /> : <Play size={14} />}</button>}<button className="send-button" onClick={props.onStop} aria-label="停止当前主线" title="立即停止当前主线；队列会在停止后自动继续"><Square size={15} fill="currentColor" /></button></> : <button className="send-button" onClick={submit} disabled={busy || (slashMenuOpen && filteredCommands.length > 0) || (!prompt.trim() && !props.images.length) || Boolean(scopeError)} aria-label="发送要求" title="发送（Enter），Shift + Enter 换行"><ArrowUp size={19} /></button>}</div></div>
       </div>
     </div>
   </aside>;

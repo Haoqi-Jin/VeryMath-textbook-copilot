@@ -319,23 +319,28 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
         {liveElapsed && <span className="btw-live-time">{liveElapsed}</span>}
         {liveOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
+      {mainRun && (liveActive || mainRun.queue.length > 0) && <div className="btw-live-quick">
+        {liveActive ? <>
+          {mainRun.status === 'running' && <button type="button" disabled={controlBusy} onClick={() => void controlMain('pause')} title="在当前助手步骤结束后暂停，不打断正在输出的内容"><Pause size={13} />暂停</button>}
+          {(mainRun.status === 'pausing' || mainRun.status === 'paused') && <button type="button" disabled={controlBusy} onClick={() => void controlMain('resume')} title={mainRun.status === 'paused' ? '从同一个会话继续主线' : '取消已请求的暂停'}>
+            <Play size={13} />{mainRun.status === 'paused' ? '继续主线' : '取消暂停'}
+          </button>}
+          <button type="button" className="is-danger" disabled={controlBusy || mainRun.status === 'stopping'} onClick={() => { if (window.confirm('确定立即停止当前主线吗？\n\n当前这一步会被打断，已经生成的回答会保留；未发送的队列会在停止后自动继续。')) void controlMain('stop'); }} title="立即停止当前主线；未发送的队列会在停止后自动继续">
+            <Square size={12} fill="currentColor" />{mainRun.status === 'stopping' ? '正在停止…' : '停止当前'}
+          </button>
+          {mainRun.queue.length > 0 && !mainRun.queueHold && <button type="button" className="is-danger" disabled={controlBusy} onClick={() => { if (window.confirm('确定停止当前主线，并按住后续待发送队列吗？\n\n当前步骤会被打断；停止后不会自动继续队列，需要时再点“继续队列”。')) void controlMain('stop-all'); }} title="停止当前主线并按住队列，停止后不会自动继续">
+            <Square size={12} fill="currentColor" />停止全部
+          </button>}
+          {mainRun.queue.length > 0 && mainRun.queueHold && <button type="button" disabled={controlBusy} onClick={() => void controlMain('continue-queue')} title="解除队列按住；当前停止步骤结束后自动继续队列"><Play size={13} />继续队列</button>}
+        </> : <>
+          <span className="btw-live-quick-note">{mainRun.otherConversationActive ? '主线正在另一个对话中运行' : mainRun.queueHold ? '队列已暂停' : `待发送 ${mainRun.queue.length} 条`}</span>
+          <button type="button" disabled={controlBusy || mainRun.otherConversationActive} onClick={() => void controlMain('continue-queue')} title={mainRun.otherConversationActive ? '等另一个对话的主线结束后再继续' : '让主窗口开始处理队首消息'}><Play size={13} />继续队列</button>
+        </>}
+      </div>}
+      {controlError && <p className="btw-live-quick-error" role="alert">{controlError}</p>}
       {liveOpen && <div className="btw-live-drawer">
         {!mainRun ? <p className="btw-live-empty">{mainRunConnected ? '正在读取主线实况…' : '正在连接主线实况…'}</p> : <>
           {mainRun.otherConversationActive && <p className="btw-live-warning">主线当前正在另一个对话中运行；这个小窗绑定的是原来的对话。</p>}
-          {liveActive && <div className="btw-live-controls">
-            <div className="btw-live-section-title">主线控制</div>
-            <div className="btw-live-control-buttons">
-              {mainRun.status === 'running' && <button type="button" disabled={controlBusy} onClick={() => void controlMain('pause')} title="在当前助手步骤结束后暂停，不打断正在输出的内容"><Pause size={13} />当前步骤结束后暂停</button>}
-              {(mainRun.status === 'pausing' || mainRun.status === 'paused') && <button type="button" disabled={controlBusy} onClick={() => void controlMain('resume')} title={mainRun.status === 'paused' ? '从同一个会话继续主线' : '取消已请求的暂停'}>
-                <Play size={13} />{mainRun.status === 'paused' ? '继续主线' : '取消暂停'}
-              </button>}
-              <button type="button" className="is-danger" disabled={controlBusy || mainRun.status === 'stopping'} onClick={() => { if (window.confirm('确定立即停止主线吗？\n\n当前这一步会被打断，已经生成的回答会保留；未发送的队列不会自动继续。')) void controlMain('stop'); }} title="立即停止主线；已经生成的回答会保留，队列不会自动继续">
-                <Square size={12} fill="currentColor" />{mainRun.status === 'stopping' ? '正在停止…' : '停止主线'}
-              </button>
-            </div>
-            <p className="btw-live-control-note">暂停会等到当前助手步骤结束；需要立刻停住用“停止”。停止后队列保留，由你决定是否继续。</p>
-            {controlError && <p className="btw-live-error" role="alert">{controlError}</p>}
-          </div>}
           {mainRun.run && <>
             <div className="btw-live-meta">
               <span>操作：{mainRun.run.skillId}</span>

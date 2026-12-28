@@ -218,6 +218,7 @@ export class MainRunHub {
       state = {
         key, courseId, conversationId,
         run: null, queue: [], activities: [], sequence: 0,
+        queueHold: false, dispatchVersion: 0,
         subscribers: new Set(), replyTimer: null, updatedAt: Date.now(),
       };
       this.states.set(key, state);
@@ -280,6 +281,8 @@ export class MainRunHub {
       status: run?.status || 'idle',
       run: publicRun(run),
       queue: state.queue.map(publicQueueItem),
+      queueHold: Boolean(state.queueHold),
+      dispatchVersion: state.dispatchVersion,
       activities: state.activities.slice(-8).map(publicActivity),
       otherConversationActive: activeElsewhere,
       sequence: state.sequence,
@@ -319,6 +322,8 @@ export class MainRunHub {
       queue: state.queue.map((item) => ({
         ...publicQueueItem(item), source: item.source, edited: Boolean(item.edited),
       })),
+      queueHold: Boolean(state.queueHold),
+      dispatchVersion: state.dispatchVersion,
       activities: state.activities.slice(-8).map(publicActivity),
       updatedAt: state.updatedAt,
     };
@@ -374,6 +379,12 @@ export class MainRunHub {
       for (const step of run.steps) if (step.status === 'running') step.status = 'completed', step.endedAt = run.endedAt;
     }
     this.active.delete(runId);
+    // 正常完成和用户主动停止都让队列继续；出错时先停住队列，避免失败项被反复重试。
+    // 只有显式“停止全部”才会在停止时把队列也按住。
+    if (run.status === 'error' && state.queue.length) state.queueHold = true;
+    if (['completed', 'stopped'].includes(run.status) && state.queue.length && !state.queueHold) {
+      state.dispatchVersion += 1;
+    }
     this.touch(state, { immediate: true });
     return true;
   }
@@ -463,11 +474,45 @@ export class MainRunHub {
     return { status: 'stopping', run };
   }
 
+  // 停止当前任务并按住后续队列。必须先把 queueHold 置位再 abort，确保 finishRun
+  // 不会在停止回调里又把下一条队列消息拉起来。
+  stopAll(courseId, conversationId, actor = 'user') {
+    const state = this.stateFor(courseId, conversationId);
+    const run = this.activeRunFor(state);
+    if (!run && !state.queue.length) {
+      throw hubError(409, '主线当前没有运行中的任务，也没有待发送队列。');
+    }
+    state.queueHold = true;
+    if (run) this.stop(courseId, conversationId, actor);
+    this.recordActivity(state, {
+      actor, action: 'stop-all',
+      text: `${actor === 'btw' ? '旁支' : '主窗口'}停止当前主线并按住待发送队列。`,
+    });
+    this.touch(state, { immediate: true });
+    return { status: run ? 'stopping' : (state.run?.status || 'idle'), run, queueHold: true };
+  }
+
+  // 用户/旁支明确要求继续时，清除暂停并唤醒主窗口认领队首。运行时只解除按住，
+  // 当前轮结束/停止后会自然继续；空闲时递增 dispatchVersion 让主窗口重新拉起队列。
+  requestContinue(courseId, conversationId, actor = 'user') {
+    const state = this.stateFor(courseId, conversationId);
+    if (!state.queue.length) throw hubError(409, '待发送队列为空，没有可继续的消息。');
+    const active = Boolean(this.activeRunFor(state));
+    if (!active && this.active.size > 0) {
+      throw hubError(409, '主线正在另一个对话中运行，请等它结束后再继续这段队列。');
+    }
+    state.queueHold = false;
+    if (!active) state.dispatchVersion += 1;
+    this.recordActivity(state, {
+      actor, action: 'queue.continue',
+      text: `${actor === 'btw' ? '旁支' : '主窗口'}要求继续待发送队列。`,
+    });
+    this.touch(state, { immediate: true });
+    return state;
+  }
+
   addQueueItem({ courseId, conversationId, item, actor = 'user' }) {
     const state = this.stateFor(courseId, conversationId);
-    if (!['running', 'pausing', 'paused'].includes(state.run?.status || 'idle')) {
-      throw hubError(409, '主线当前没有运行中的任务，不能排入待发送队列。');
-    }
     if (state.queue.length >= MAX_QUEUE_ITEMS) throw hubError(409, `主线队列最多保留 ${MAX_QUEUE_ITEMS} 条消息。`);
     const prompt = String(item?.prompt || '').trim();
     if (!prompt) throw hubError(400, '待发消息不能为空。');
@@ -475,12 +520,15 @@ export class MainRunHub {
     if (!item?.request || typeof item.request !== 'object') throw hubError(400, '待发消息缺少上下文。');
     const request = { ...item.request, prompt };
     const source = actor === 'btw' ? 'btw' : 'user';
+    const active = Boolean(this.activeRunFor(state));
     const entry = {
       id: randomUUID(), source, prompt, request,
       createdAt: Date.now(), updatedAt: null, edited: false,
       contextSummary: queueContextSummary(request),
     };
     state.queue.push(entry);
+    // 空闲时旁支“发送”直接排入并唤醒主窗口；主线忙碌时等本轮结束/停止。
+    if (!active && this.active.size === 0 && !state.queueHold) state.dispatchVersion += 1;
     this.recordActivity(state, {
       actor, action: 'queue.add',
       text: `${actor === 'btw' ? '旁支' : '主窗口'}排入一条消息：“${clip(prompt, 60)}”`,
@@ -489,12 +537,13 @@ export class MainRunHub {
     return entry;
   }
 
-  getQueueRequestTemplate(courseId, conversationId) {
+  getQueueRequestTemplate(courseId, conversationId, fallbackRequest = null) {
     const state = this.stateFor(courseId, conversationId);
     const run = this.activeRunFor(state);
-    if (!run) throw hubError(409, '主线当前没有运行中的任务；旁支只在主线运行时替它排队。');
-    const { prompt: _prompt, history: _history, images: _images, branch: _branch, ...rest } = run.request;
-    return { ...rest, history: [], images: undefined, prompt: '' };
+    const source = run?.request || state.run?.request || fallbackRequest;
+    if (!source) throw hubError(409, '主线还没有本轮上下文，无法为旁支排队；请先在主窗口发送一条消息。');
+    const { prompt: _prompt, history: _history, images: _images, branch: _branch, ...rest } = source;
+    return { ...rest, conversationId, history: [], images: undefined, prompt: '' };
   }
 
   getQueueItem(courseId, conversationId, id) {

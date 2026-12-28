@@ -1670,6 +1670,26 @@ textarea {
    cursor: default
 }
 
+.main-queue-stop-all {
+   display: inline-flex;
+   align-items: center;
+   gap: 4px;
+   flex: 0 0 auto;
+   padding: 3px 7px;
+   border: 1px solid var(--border);
+   border-radius: 6px;
+   background: var(--surface);
+   color: #a53a2c;
+   font: inherit;
+   font-size: 10px;
+   cursor: pointer
+}
+
+.main-queue-stop-all:disabled {
+   opacity: .55;
+   cursor: default
+}
+
 .main-queue-error {
    padding: 5px 9px;
    border-bottom: 1px solid var(--border);
