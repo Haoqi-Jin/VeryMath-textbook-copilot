@@ -1,7 +1,8 @@
 import { Type } from 'typebox';
 import { defineTool } from '@earendil-works/pi-coding-agent';
-import { readFile, writeFile, readdir, mkdir } from 'node:fs/promises';
-import { resolve, relative } from 'node:path';
+import { createHash } from 'node:crypto';
+import { readFile, writeFile, readdir, mkdir, stat, access } from 'node:fs/promises';
+import { resolve, relative, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { buildIndex, searchIndex, defaultKey, backfillIndexOcr, inspectTextbookIndex } from './textbook-rag.mjs';
@@ -137,6 +138,160 @@ export function createPiTools(context) {
           isError: true,
         };
       }
+    },
+  });
+
+  // 用户给出本机 PDF 路径时，不必先加入辅助资料：直接读指定页，并把原页图片交还给模型。
+  // 图片会经 pi runtime 的 toolResult 多模态通道进入下一轮请求；文字层只作辅助，
+  // 版式、选项和图表以原页为准，扫描页无需再让用户另发截图。
+  const MAX_PDF_IMAGE_PAGES = 3;
+  const MAX_PDF_TEXT_PAGES = 12;
+
+  async function readCachedPdfSource(outDir, start, end, withImages) {
+    try {
+      const source = JSON.parse(await readFile(resolve(outDir, 'source.json'), 'utf8'));
+      if (source?.start !== start || source?.end !== end || !Array.isArray(source.pages)
+        || source.pages.length !== end - start + 1) return null;
+      for (const page of source.pages) {
+        await access(resolve(outDir, `page-${page.page}.txt`));
+        if (withImages) {
+          if (!page.preview) return null;
+          await access(resolve(outDir, page.preview));
+        }
+      }
+      return source;
+    } catch {
+      return null;
+    }
+  }
+
+  const readPdfPagesTool = defineTool({
+    name: 'read_pdf_pages',
+    label: '读取 PDF 原页',
+    description: '读取本机任意 PDF 文件的指定页，不需要先把 PDF 加入辅助资料。'
+      + '返回文字层和原页图片；默认附上原页图片，图片会作为多模态输入交给支持视觉的模型。'
+      + '参数：path（PDF 路径，绝对路径或相对课程目录）、start（起始页，默认 1）、end（结束页，默认与 start 相同）、'
+      + 'images（pages=附原页图片（默认），none=只返回文字层）。'
+      + `一次最多 ${MAX_PDF_IMAGE_PAGES} 页图片，纯文字最多 ${MAX_PDF_TEXT_PAGES} 页；超过请分段读取。`
+      + '扫描页、文字层乱码或选项缺失时直接查看附上的原页图片，不要要求用户另发截图。',
+    parameters: Type.Object({
+      path: Type.String({ description: 'PDF 文件路径（绝对路径或相对于课程目录）' }),
+      start: Type.Optional(Type.Integer({ description: '起始 PDF 页码（从 1 开始），默认 1', minimum: 1 })),
+      end: Type.Optional(Type.Integer({ description: '结束 PDF 页码（包含），默认与 start 相同', minimum: 1 })),
+      images: Type.Optional(Type.Union([
+        Type.Literal('pages'), Type.Literal('none'),
+      ], { description: 'pages=附上原页图片（默认）；none=只返回文字层' })),
+    }),
+    execute: async (_toolCallId, params, signal) => {
+      const fail = (message, extra = {}) => ({
+        content: [{ type: 'text', text: message }],
+        details: { error: message, ...extra },
+        isError: true,
+      });
+      const input = typeof params.path === 'string' ? params.path.trim() : '';
+      if (!input) return fail('读取 PDF 失败：缺少 PDF 文件路径。');
+      let pdfPath = input;
+      try {
+        if (/^file:\/\//i.test(pdfPath)) pdfPath = fileURLToPath(pdfPath);
+        pdfPath = resolve(courseDir, pdfPath);
+      } catch (error) {
+        return fail(`读取 PDF 失败：无法解析路径 ${input}（${error.message}）。`);
+      }
+      if (extname(pdfPath).toLowerCase() !== '.pdf') {
+        return fail(`读取 PDF 失败：只能读取 .pdf 文件，当前路径是 ${pdfPath}。`);
+      }
+      let info;
+      try {
+        info = await stat(pdfPath);
+      } catch (error) {
+        return fail(`读取 PDF 失败：找不到文件 ${pdfPath}。请确认路径完整、文件可访问；如果用户只给了文件名，请询问完整路径。`, { path: pdfPath });
+      }
+      if (!info.isFile()) return fail(`读取 PDF 失败：${pdfPath} 不是文件。`, { path: pdfPath });
+      const start = params.start ?? 1;
+      const end = params.end ?? start;
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end < start) {
+        return fail('读取 PDF 失败：页码必须是正整数，且 end 不得早于 start。');
+      }
+      const useImages = params.images !== 'none';
+      const count = end - start + 1;
+      const maxPages = useImages ? MAX_PDF_IMAGE_PAGES : MAX_PDF_TEXT_PAGES;
+      if (count > maxPages) {
+        const firstEnd = Math.min(end, start + maxPages - 1);
+        return fail(`读取 PDF 失败：本次请求第 ${start}–${end} 页，共 ${count} 页，超过单次${useImages ? '图片' : '文字'}模式最多 ${maxPages} 页的上限。`
+          + `请分次读取，例如先读第 ${start}–${firstEnd} 页${useImages ? '，或先用 images=none 只取文字层' : ''}。`, { path: pdfPath, start, end });
+      }
+      const fingerprint = createHash('sha1')
+        .update(`${pdfPath}\0${info.size}\0${info.mtimeMs}`)
+        .digest('hex')
+        .slice(0, 12);
+      const outDir = resolve(outputsDir, '.build', 'pdf-pages', `${fingerprint}-${start}-${end}`);
+      let source = await readCachedPdfSource(outDir, start, end, useImages);
+      if (!source) {
+        try {
+          await runScript([
+            '--pdf', pdfPath,
+            '--start', String(start),
+            '--end', String(end),
+            '--images', useImages ? 'pages' : 'none',
+            '--out', outDir,
+          ], { ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE });
+          source = JSON.parse(await readFile(resolve(outDir, 'source.json'), 'utf8'));
+        } catch (error) {
+          const message = String(error?.message || error || '未知错误')
+            .replace(/^教材读取失败：/, '')
+            .replaceAll('超过教材的', '超过 PDF 的');
+          const total = /超过\s*(?:教材|PDF)\s*的\s*(\d+)\s*页/.exec(message)?.[1];
+          return fail(`读取 PDF 失败：${message}${total ? ` 这份 PDF 共 ${total} 页。` : ''}`, { path: pdfPath, start, end });
+        }
+      }
+      const totalPages = Number(source.totalPages) || '未知';
+      const pageParts = [];
+      const attached = [];
+      const imageFailures = [];
+      for (const page of source.pages) {
+        const rawText = typeof page.text === 'string' ? page.text.trim() : '';
+        const label = page.label && String(page.label) !== String(page.page)
+          ? `（PDF 页标签：${page.label}）` : '';
+        let body;
+        if (!rawText) body = '（这一页没有可提取的文字层；请查看原页图片。）';
+        else if (looksGarbledPage(rawText)) body = '（这一页的文字层疑似乱码，已省略；请以原页图片为准。）';
+        else body = rawText;
+        pageParts.push(`--- 第 ${page.page} 页${label} ---\n${body}`);
+        if (!useImages) continue;
+        if (!page.preview) {
+          imageFailures.push(`第 ${page.page} 页没有生成原页预览。`);
+          continue;
+        }
+        try {
+          const data = (await readFile(resolve(outDir, page.preview))).toString('base64');
+          attached.push({ page: page.page, data });
+        } catch (error) {
+          imageFailures.push(`第 ${page.page} 页原页图片读取失败：${error.message}`);
+        }
+      }
+      let head = `直接读取 PDF：${pdfPath}\n共 ${totalPages} 页，本次读取第 ${start}–${end} 页。`;
+      head += useImages
+        ? `\n随本结果附上${attached.length ? `第 ${attached.map(item => item.page).join('、')} 页的` : ''}原页图片`
+          + '（按页码顺序）。请直接依据原页图片核对题干、选项、公式、图表和版式；文字层只作辅助，'
+          + '文字层缺失、乱码或与图片不一致时以原页图片为准。'
+        : '\n本次只返回文字层，没有附原页图片；需要看原页时请用 images=pages 重试。';
+      if (imageFailures.length) head += `\n${imageFailures.join('\n')}`;
+      const content = [{ type: 'text', text: `${head}\n\n${pageParts.join('\n\n')}` }];
+      for (const item of attached) {
+        content.push({ type: 'text', text: `第 ${item.page} 页原页图片：` });
+        content.push({ type: 'image', data: item.data, mimeType: 'image/png' });
+      }
+      return {
+        content,
+        details: {
+          path: pdfPath,
+          start,
+          end,
+          totalPages: source.totalPages,
+          outputDir: outDir,
+          imagePages: attached.map(item => item.page),
+        },
+      };
     },
   });
 
@@ -446,5 +601,5 @@ export function createPiTools(context) {
     },
   });
 
-  return [readTextbookPages, readFileTool, writeFileTool, listOutputsTool, listArtifactsTool, renameArtifactTool, deleteArtifactTool, searchTextbookTool, renderLectureVideoTool];
+  return [readTextbookPages, readPdfPagesTool, readFileTool, writeFileTool, listOutputsTool, listArtifactsTool, renameArtifactTool, deleteArtifactTool, searchTextbookTool, renderLectureVideoTool];
 }

@@ -22,7 +22,7 @@ const SCOPE_LABELS = {
 
 const TOOL_LABELS = {
   web_search: '联网搜索', fetch_page: '读取网页', github_repo: '查询 GitHub',
-  read_textbook_pages: '读取教材', search_textbook_pages: '检索教材',
+  read_textbook_pages: '读取教材', read_pdf_pages: '读取 PDF 原页', search_textbook_pages: '检索教材',
   list_artifacts: '查看学习资料', list_outputs: '查看产物', read_file: '读取文件',
   write_file: '写入文件', read: '读取文件', write: '写入文件', edit: '编辑文件',
   rename_artifact: '重命名资料', delete_artifact: '删除资料', render_lecture_video: '渲染讲解视频',

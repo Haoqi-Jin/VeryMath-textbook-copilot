@@ -81,7 +81,8 @@
 ## 运行机制
 
 - 每次课程任务创建一个独立的内存会话，任务结束后不保留会话状态；课程对话由本应用保存在个人课程目录。
-- Agent 使用内置的文件与命令工具读写课程目录，因此能直接读取 PDF、运行脚本、编译 LaTeX，产物写入当前课程的 `outputs`。
+- Agent 使用内置的文件与命令工具读写课程目录，因此能运行脚本、编译 LaTeX，产物写入当前课程的 `outputs`。
+- 需要查看任意本机 PDF 的原页时，Agent 可调用 `read_pdf_pages`，不必先把文件加入辅助资料。工具按页返回文字层并把原页 PNG 作为多模态内容交给模型；图片只对声明了图片输入能力的模型生效。图片模式单次最多 3 页，纯文字最多 12 页。
 - 停止任务会中断当前会话；同一时刻只允许一个任务，正在执行时不能修改配置。
 - 模型凭据由运行时读取：各服务商的 API Key 都保存在本机 `agent/auth.json` 中，重新保存「自定义 API」配置（会重建运行时）或重启服务后无需重新填写。
 
@@ -101,7 +102,7 @@
 | 模块 | 负责内容 |
 | --- | --- |
 | `server/pi-agent.mjs` | ModelRuntime 初始化、服务商配置、模型列表、会话创建与事件转换 |
-| `server/pi-tools.mjs` | 教材读取、文件读写等自定义工具 |
+| `server/pi-tools.mjs` | 教材与本地 PDF 读取、文件读写等自定义工具 |
 | `server/agent.mjs` | 稳定导出层，供 `server/api.mjs` 调用 |
 | `src/components/AgentConnection.tsx` | 服务商、API Key、Base URL、模型与 Skill 路径表单 |
 | `src/lib/skill-client.ts` | `/api/agent/*` 客户端 |
