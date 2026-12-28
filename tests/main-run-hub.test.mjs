@@ -150,10 +150,11 @@ test('旁支上下文会明确告知队列已被按住', () => {
 
 test('空闲排队模板优先沿用上次主线上下文，没有运行时使用旁支继承上下文', () => {
   const hub = new MainRunHub();
-  const fallback = { ...baseRequest(), branch: true, prompt: '旁支问题', history: [{ role: 'user', content: '旧历史' }], images: [{ mimeType: 'image/png', data: 'AA==' }] };
+  const fallback = { ...baseRequest(), branch: true, prompt: '旁支问题', history: [{ role: 'user', content: '旧历史' }], images: [{ mimeType: 'image/png', data: 'AA==' }], watch: { goal: '测试目标', round: 1, maxRounds: 3, maxQueueAdds: 1 } };
   const template = hub.getQueueRequestTemplate(COURSE, CONVERSATION, fallback);
   assert.equal(template.prompt, '');
   assert.equal(template.branch, undefined);
+  assert.equal(template.watch, undefined);
   assert.deepEqual(template.history, []);
   assert.equal(template.images, undefined);
   assert.equal(template.book.id, COURSE);

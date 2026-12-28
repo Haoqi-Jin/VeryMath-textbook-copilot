@@ -95,6 +95,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
   const [watchError, setWatchError] = useState('');
   const watchedRunIdRef = useRef('');
   const watchCheckRef = useRef(false);
+  const watchTokenRef = useRef(0);
   const watchResultRef = useRef<WatchCheckResult>({ ...EMPTY_WATCH_RESULT });
 
   useEffect(() => { messagesRef.current = messages; }, [messages]);
@@ -187,6 +188,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
     busyRef.current = true;
     setBusy(true);
     let finalStatus: 'done' | 'error' | 'stopped' = 'error';
+    const autoToken = auto ? ++watchTokenRef.current : 0;
     if (auto) {
       watchCheckRef.current = true;
       watchResultRef.current = { ...EMPTY_WATCH_RESULT };
@@ -245,7 +247,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
       }
     }).finally(() => {
       if (controllerRef.current === abort) { controllerRef.current = null; busyRef.current = false; setBusy(false); }
-      if (auto) {
+      if (auto && watchTokenRef.current === autoToken) {
         watchCheckRef.current = false;
         finishWatchCheck(finalStatus);
       }
@@ -278,6 +280,7 @@ export default function BtwWindow({ branchId }: { branchId: string }) {
     const minutes = Math.min(120, Math.max(1, Math.round(Number(watchMinutes) || DEFAULT_WATCH_MINUTES)));
     if (!window.confirm(`开启后，旁支会在主线每轮正常结束或出错、且没有待发队列时自动检查，并在预算内替你排入下一步（每轮最多 1 条）。\n\n目标：${goal}\n最多自动接力：${maxRounds} 轮\n最长盯梢：${minutes} 分钟\n\n达到上限、目标完成、出现错误或关闭本窗口都会停止。继续吗？`)) return;
     watchedRunIdRef.current = '';
+    watchTokenRef.current += 1;
     watchCheckRef.current = false;
     watchResultRef.current = { ...EMPTY_WATCH_RESULT };
     setWatch({
