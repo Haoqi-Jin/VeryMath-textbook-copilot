@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MainRunHub, summarizeToolArgs } from '../server/main-run-hub.mjs';
+import { MainRunHub, summarizeToolArgs, summarizeToolResult } from '../server/main-run-hub.mjs';
 import { formatMainContext } from '../server/btw-context.mjs';
 
 const COURSE = 'course-1';
@@ -165,4 +165,27 @@ test('空闲排队模板优先沿用上次主线上下文，没有运行时使�
   const fromLast = hub.getQueueRequestTemplate(COURSE, CONVERSATION, fallback);
   assert.equal(fromLast.book.id, COURSE);
   assert.equal(fromLast.branch, undefined);
+});
+
+test('上一轮工具结果摘录会脱敏、截断并只交给主线承接', () => {
+  assert.equal(summarizeToolResult({ content: [{ type: 'text', text: '读到第 14 页正文，token=top-secret 结束。' }] }), '读到第 14 页正文，token=[已隐藏] 结束。');
+  const hub = new MainRunHub();
+  begin(hub, 'run-1');
+  hub.noteTurnStart('run-1');
+  hub.noteToolStart('run-1', { toolCallId: 'tool-1', toolName: 'read_pdf_pages', args: { path: 'Modern OS_6.pdf', start: 14, end: 14 } });
+  const result = { content: [{ type: 'text', text: '读到第 14 页：死锁的四个必要条件，Authorization: Bearer very-secret-token' }, { type: 'image', data: 'base64' }] };
+  hub.noteToolEnd('run-1', { toolCallId: 'tool-1', isError: false, result });
+  hub.finishRun('run-1', { status: 'completed' });
+
+  const journal = hub.getPreviousRunJournal(COURSE, CONVERSATION);
+  assert.match(journal, /操作：chat/);
+  assert.match(journal, /read_pdf_pages/);
+  assert.match(journal, /死锁的四个必要条件/);
+  assert.match(journal, /第 14 页/);
+  assert.match(journal, /Authorization=\[已隐藏\]/);
+  assert.doesNotMatch(journal, /very-secret-token|base64/);
+
+  const publicText = JSON.stringify(hub.snapshot(COURSE, CONVERSATION)) + JSON.stringify(hub.agentSnapshot(COURSE, CONVERSATION));
+  assert.doesNotMatch(publicText, /死锁的四个必要条件/, '工具结果摘录不能通过旁支快照泄露');
+  assert.doesNotMatch(publicText, /resultPreview/);
 });

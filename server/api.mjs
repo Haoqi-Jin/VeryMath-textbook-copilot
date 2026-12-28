@@ -143,6 +143,8 @@ async function runAgent(req, res, request, skills) {
   if (runId) {
     mainRunHub.beginRun({ courseId: request.book.id, conversationId: request.conversationId, runId, request, controller });
   }
+  // 下一轮主线带上前几轮的工具/结果摘录，避免“继续”时只剩零星可见文字。
+  const previousRunJournal = runId ? mainRunHub.getPreviousRunJournal(request.book.id, request.conversationId) : '';
   try {
     req.on('aborted', stop);
     res.on('close', stop);
@@ -161,6 +163,7 @@ async function runAgent(req, res, request, skills) {
     for await (const rawEvent of codingAgent(request, {
       signal: controller.signal, ...paths, skills,
       ...(runId ? { runId } : {}),
+      previousRunJournal,
       ...(saveGeneratedArtifact?.knowledgeGraphContext || {}),
       outputUrl: (filename) => outputUrl(request.book.id, filename),
     })) {

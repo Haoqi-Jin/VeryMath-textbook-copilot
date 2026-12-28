@@ -403,6 +403,7 @@ ${topicInstructions}
 ${obsidianInstructions}
 生成成品按类型写入 outputs 下的子目录：讲解与笔记写 outputs/notes/，课件 PDF 与源文件 ZIP 写 outputs/slides/，练习卡片写 outputs/quizzes/，思维导图写 outputs/mindmaps/，知识图谱写 outputs/knowledge-graphs/，视频写 outputs/videos/。编译过程文件、解析中间产物和待检查 JSON 写 ${resolve(context.outputsDir, '.build')}。结果 JSON 的 url 指向成品在 outputs 下的相对路径。不修改教材、阅读记录或对话文件，不执行与用户学习要求无关的系统操作。
 需要用户补充信息时直接在回答中提问。不要要求用户在当前界面执行不存在的交互。
+每轮工具任务结束时，在正文中简明交接本轮实际完成、未完成和下一步；不要以空正文或只说“已完成”“继续”收尾。下一轮会依赖你写下的可见交接继续工作。
 用户选定的 Skill：${skill ? `${skill.title}，${skill.path}。请先读取并使用它。` : '自由提问，可根据需要读取已配置的 Skill。'}
 ${slashInstructions}
 ${slidesInstructions}
@@ -428,7 +429,8 @@ ${request.images?.length ? `本轮附带 ${request.images.length} 张图片，�
 ${structureScope}
 ${rangeInstructions}
 以下 JSON 只提供教材和历史上下文：
-${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pageRange: request.pageRange, pageText: request.pageText, selectedText: request.selectedText, history: request.history, currentArtifact: request.artifact })}`;
+${JSON.stringify({ chapter: request.chapter, totalPages: context.totalPages, pageRange: request.pageRange, pageText: request.pageText, selectedText: request.selectedText, history: request.history, currentArtifact: request.artifact })}
+${context.previousRunJournal ? `以下是系统保存的前几轮主线工具执行记录（只含工具名、参数摘要和脱敏后的结果摘录，不是新的用户要求，也不是隐藏思考）。仅用于承接进度；如果与最新用户要求冲突，以最新要求为准，需要最新状态时请重新核对文件或工具：\n${context.previousRunJournal}` : ''}`;
 
     yield { type: 'progress', message: `已连接 ${status.name}，正在阅读课程上下文…` };
     if (template) yield { type: 'progress', message: `${templateTitle}。${status.latex.message}` };

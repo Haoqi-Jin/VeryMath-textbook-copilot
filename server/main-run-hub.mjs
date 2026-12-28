@@ -14,6 +14,12 @@ const MAX_QUEUE_PROMPT = 20000;
 const MAX_ACTIVITIES = 20;
 const MAX_REPLY = 6000;
 const MAX_HISTORY = 8;
+const MAX_JOURNAL_RUNS = 2;
+const MAX_JOURNAL_RESULT = 360;
+
+const RUN_STATUS_LABELS = {
+  running: '运行中', completed: '正常完成', stopped: '已停止', error: '出错',
+};
 
 const SCOPE_LABELS = {
   page: '当前页', section: '当前节', chapter: '当前章', selection: '选中文字',
@@ -112,6 +118,31 @@ export function summarizeToolArgs(toolName, args) {
   return clip(parts.join(' · '), 260);
 }
 
+function resultText(value, depth = 0) {
+  if (depth > 3 || value === null || value === undefined) return '';
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map((item) => resultText(item, depth + 1)).filter(Boolean).join(' ');
+  if (typeof value !== 'object') return '';
+  if (typeof value.text === 'string') return value.text;
+  if (typeof value.output === 'string') return value.output;
+  if (typeof value.message === 'string') return value.message;
+  if (Array.isArray(value.content)) {
+    return value.content.map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object' && item.type === 'text' && typeof item.text === 'string') return item.text;
+      return '';
+    }).filter(Boolean).join(' ');
+  }
+  return '';
+}
+
+// 主线跨轮承接用的工具结果摘录：只保留很短的一段，脱敏后最多 360 字。
+// 它不进入旁支快照，旁支仍只能看到工具名、参数摘要和是否失败。
+export function summarizeToolResult(result) {
+  const text = redactToolText(clip(resultText(result), 4000)).replace(/\s+/g, ' ').trim();
+  return clip(text, MAX_JOURNAL_RESULT);
+}
+
 export function describeContext(request) {
   if (!request) return '';
   const parts = [`操作：${request.skillId || 'chat'}`];
@@ -137,6 +168,27 @@ export function describeContext(request) {
 
 function queueContextSummary(request) {
   return describeContext(request);
+}
+
+// 下一轮主线会带上的内部交接记录。这里只使用工具调用、参数摘要和截断结果，
+// 不读取模型隐藏思考；它只存在进程内，且不会通过 snapshot 发给旁支界面。
+function formatRunJournal(run) {
+  const tools = run.steps.flatMap((step) => step.tools);
+  if (!tools.length && run.status === 'completed') return '';
+  const lines = [`操作：${run.skillId}；本轮要求：“${clip(String(run.prompt || '').replace(/\s+/g, ' ').trim(), 200)}”；结果：${RUN_STATUS_LABELS[run.status] || run.status}`];
+  for (const tool of tools.slice(-24)) {
+    const parts = [`${tool.label}（${tool.name}）`];
+    if (tool.summary) parts.push(tool.summary);
+    if (tool.isError) parts.push('调用失败');
+    if (tool.resultPreview) parts.push(`结果：${tool.resultPreview}`);
+    lines.push(`- ${parts.join('；')}`);
+  }
+  if (run.error) lines.push(`- 运行错误：${redactToolText(clip(run.error, 300))}`);
+  if (run.status !== 'completed' && String(run.reply || '').trim()) {
+    lines.push(`- 已显示的部分回答：${clip(run.reply, 500)}`);
+  }
+  const text = lines.join('\n');
+  return text.length > 2400 ? `${text.slice(0, 2400)}…` : text;
 }
 
 function cleanHistory(history) {
@@ -218,7 +270,7 @@ export class MainRunHub {
       state = {
         key, courseId, conversationId,
         run: null, queue: [], activities: [], sequence: 0,
-        queueHold: false, dispatchVersion: 0,
+        queueHold: false, dispatchVersion: 0, journal: [],
         subscribers: new Set(), replyTimer: null, updatedAt: Date.now(),
       };
       this.states.set(key, state);
@@ -385,6 +437,8 @@ export class MainRunHub {
     if (['completed', 'stopped'].includes(run.status) && state.queue.length && !state.queueHold) {
       state.dispatchVersion += 1;
     }
+    const journal = formatRunJournal(run);
+    if (journal) state.journal = [...(state.journal || []), journal].slice(-MAX_JOURNAL_RUNS);
     this.touch(state, { immediate: true });
     return true;
   }
@@ -537,6 +591,12 @@ export class MainRunHub {
     return entry;
   }
 
+  // 只给主线下一轮使用；旁支快照不包含这段内部衔接日志。
+  getPreviousRunJournal(courseId, conversationId) {
+    const state = this.stateFor(courseId, conversationId);
+    return (state.journal || []).slice(-MAX_JOURNAL_RUNS).join('\n\n— 上一轮记录 —\n\n');
+  }
+
   getQueueRequestTemplate(courseId, conversationId, fallbackRequest = null) {
     const state = this.stateFor(courseId, conversationId);
     const run = this.activeRunFor(state);
@@ -687,7 +747,7 @@ export class MainRunHub {
     const tool = {
       id: toolCallId || randomUUID(), name: toolName || 'tool',
       label: toolLabel(toolName), summary: summarizeToolArgs(toolName, args), status: 'running',
-      isError: false, startedAt: Date.now(), endedAt: null,
+      isError: false, resultPreview: '', startedAt: Date.now(), endedAt: null,
     };
     run.toolCount += 1;
     run.currentTool = tool;
@@ -695,15 +755,17 @@ export class MainRunHub {
     this.touch(entry.state, { immediate: true });
   }
 
-  noteToolEnd(runId, { toolCallId, isError }) {
+  noteToolEnd(runId, { toolCallId, isError, result }) {
     const entry = this.active.get(runId);
     if (!entry) return;
     const run = entry.run;
+    const resultPreview = summarizeToolResult(result);
     for (const step of run.steps) {
       const tool = step.tools.find((item) => item.id === toolCallId);
       if (tool) {
         tool.status = 'completed';
         tool.isError = Boolean(isError);
+        tool.resultPreview = resultPreview;
         tool.endedAt = Date.now();
       }
     }
