@@ -42,3 +42,28 @@ export function resolveThinkingLevel(current: ThinkingLevel, supported: Thinking
   if (higher) return higher;
   return available[available.length - 1];
 }
+
+// 思考强度是浏览器本地偏好：刷新、重开页面后仍沿用上次选择；没选过时默认开「高」。
+export const THINKING_LEVEL_STORAGE_KEY = 'course:thinking-level';
+export const DEFAULT_THINKING_LEVEL: ThinkingLevel = 'high';
+
+type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem'>;
+
+function browserStorage(): PreferenceStorage | undefined {
+  try { return typeof localStorage === 'undefined' ? undefined : localStorage; } catch { return undefined; }
+}
+
+export function isThinkingLevel(value: unknown): value is ThinkingLevel {
+  return typeof value === 'string' && (THINKING_LEVEL_ORDER as readonly string[]).includes(value);
+}
+
+export function readStoredThinkingLevel(storage: PreferenceStorage | undefined = browserStorage()): ThinkingLevel | null {
+  try {
+    const raw = storage?.getItem(THINKING_LEVEL_STORAGE_KEY);
+    return isThinkingLevel(raw) ? raw : null;
+  } catch { return null; }
+}
+
+export function writeStoredThinkingLevel(level: ThinkingLevel, storage: PreferenceStorage | undefined = browserStorage()): void {
+  try { storage?.setItem(THINKING_LEVEL_STORAGE_KEY, level); } catch { /* 存储不可用时仅本次会话生效 */ }
+}

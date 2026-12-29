@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookMarked, BookOpen, Bookmark, Check, ChevronDown, ChevronRight, ChevronsLeft, FileText, FolderOpen, Network, Waypoints, LibraryBig, LoaderCircle, Menu, PanelLeft, Plus, Presentation, Search, Settings2, Sparkles, Upload, X, CircleHelp, History, AlertCircle } from 'lucide-react';
 import type { Artifact, Book, BtwLaunchContext, Chapter, ConversationInfo, CourseReference, Message, MessageRequest, PageRange, PromptImage, QuizQuestion, ReadingState, Scope, SkillId, SkillInfo, SkillRequest, ThinkingLevel } from './lib/types';
 import { getAgentStatus, getSkills, runSkill, saveAgentConfig, skillsFromStatus, type AgentStatus } from './lib/skill-client';
-import { resolveThinkingLevel } from './lib/model-thinking';
+import { DEFAULT_THINKING_LEVEL, readStoredThinkingLevel, resolveThinkingLevel, writeStoredThinkingLevel } from './lib/model-thinking';
 import { editMindmapNode, getConversation, listConversations, saveBookMetadata, savePageText, uploadBook } from './lib/storage';
 import { useCourseWorkspace } from './lib/useCourseWorkspace';
 import { pageRangeError } from '../shared/page-range.mjs';
@@ -91,7 +91,11 @@ export default function App() {
   const btwController = useRef<AbortController | null>(null);
   const promptImagesRef = useRef<PromptImage[]>([]);
   promptImagesRef.current = promptImages;
-  const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>('off');
+  const [thinkingLevel, setThinkingLevelState] = useState<ThinkingLevel>(() => readStoredThinkingLevel() ?? DEFAULT_THINKING_LEVEL);
+  const setThinkingLevel = useCallback((next: ThinkingLevel) => {
+    setThinkingLevelState(next);
+    writeStoredThinkingLevel(next);
+  }, []);
   const [selectionPages, setSelectionPages] = useState<{ start: number; end: number } | null>(null);
   const [openTabs, setOpenTabs] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<string>('textbook');
@@ -114,9 +118,9 @@ export default function App() {
   const updateAgentStatus = useCallback((status: AgentStatus) => {
     setAgentStatus(status);
     setSkills(skillsFromStatus(status));
-    // 模型切换或设置面板改动后，如果原思考档位不再受支持，就就近换成可用档位。
+    // 模型切换或设置面板改动后，按用户记住的偏好（没有则按当前档位）就近取可用档位：不支持思考的模型降到 off，切回支持思考的模型时恢复原偏好。
     const thinkingLevels = status.models.find(model => model.id === status.config.model)?.thinkingLevels;
-    if (thinkingLevels?.length) setThinkingLevel(current => resolveThinkingLevel(current, thinkingLevels));
+    if (thinkingLevels?.length) setThinkingLevelState(current => resolveThinkingLevel(readStoredThinkingLevel() ?? current, thinkingLevels));
   }, []);
   const [importing, setImporting] = useState(false);
   const [toast, setToast] = useState('');
